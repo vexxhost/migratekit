@@ -285,13 +285,6 @@ func (s *NbdkitServers) migrationCycleWithV2V(ctx context.Context) error {
 		return err
 	}
 
-	for _, mt := range targets {
-		err := mt.Target.WriteChangeID(ctx, &vmware.ChangeID{})
-		if err != nil {
-			return err
-		}
-	}
-
 	err = disconnectMigrationTargets(ctx, targets)
 	connected = false
 	return err
