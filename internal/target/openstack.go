@@ -127,10 +127,6 @@ func (t *OpenStack) Connect(ctx context.Context) error {
 			}).Info("VMware GustId")
 
 			volumeImageMetadata := map[string]string{}
-			if opts.BusType == "scsi" {
-				volumeImageMetadata["hw_disk_bus"] = "scsi"
-				volumeImageMetadata["hw_scsi_model"] = "virtio-scsi"
-			}
 			if osType := requestedOSType(ctx.Value("osType").(string), o.Config.GuestId); osType != "" {
 				volumeImageMetadata["os_type"] = osType
 			}
@@ -181,6 +177,12 @@ func (t *OpenStack) Connect(ctx context.Context) error {
 	}
 
 	if err := t.ensureGuestAgentMetadata(ctx, volume.ID); err != nil {
+		return err
+	}
+
+	// Replication may have created this volume with a different bus, or with
+	// an older Migratekit that put these properties in ordinary metadata.
+	if err := t.ensureVolumeBusMetadata(ctx, volume, opts); err != nil {
 		return err
 	}
 
@@ -273,6 +275,22 @@ func (t *OpenStack) reconcileOSType(ctx context.Context, volume *volumes.Volume)
 	return volumes.SetImageMetadata(ctx, t.ClientSet.BlockStorage, volume.ID, volumes.ImageMetadataOpts{
 		Metadata: map[string]string{"os_type": osType},
 	}).ExtractErr()
+}
+
+func (t *OpenStack) ensureVolumeBusMetadata(ctx context.Context, volume *volumes.Volume, opts *VolumeCreateOpts) error {
+	metadata := map[string]string{"hw_disk_bus": "virtio"}
+	if opts.BusType == "scsi" {
+		metadata["hw_disk_bus"] = "scsi"
+		metadata["hw_scsi_model"] = "virtio-scsi"
+	}
+	for key, value := range metadata {
+		if volume.VolumeImageMetadata[key] != value {
+			return volumes.SetImageMetadata(ctx, t.ClientSet.BlockStorage, volume.ID, volumes.ImageMetadataOpts{
+				Metadata: metadata,
+			}).ExtractErr()
+		}
+	}
+	return nil
 }
 
 func (t *OpenStack) createVolume(ctx context.Context, opts *VolumeCreateOpts, metadata map[string]string) (*volumes.Volume, error) {
