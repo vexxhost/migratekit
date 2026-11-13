@@ -80,6 +80,7 @@ var (
 	deleteExistingSnapshot bool
 	osType                 string
 	enableQemuGuestAgent   bool
+	guestNetworkConfigs    []string
 )
 
 var activeSourceLease *vmware.MigrationLease
@@ -201,6 +202,7 @@ var rootCmd = &cobra.Command{
 		ctx = context.WithValue(ctx, "osType", osType)
 
 		ctx = context.WithValue(ctx, "enableQemuGuestAgent", enableQemuGuestAgent)
+		ctx = context.WithValue(ctx, "guestNetworkConfigs", guestNetworkConfigs)
 
 		cmd.SetContext(ctx)
 
@@ -332,6 +334,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&deleteExistingSnapshot, "delete-existing-snapshot", false, "Delete and consolidate an existing migratekit snapshot after the previous migration has stopped")
 
 	rootCmd.PersistentFlags().BoolVar(&debug, "debug", false, "Enable debug logging")
+	rootCmd.PersistentFlags().StringArrayVar(&guestNetworkConfigs, "guest-network-config", nil, "Windows guest static IP configuration forwarded to virt-v2v --mac (MAC:ip:ADDRESS,GATEWAY,PREFIX[,DNS...]); repeat for multiple NICs")
 
 	rootCmd.PersistentFlags().StringVar(&endpoint, "vmware-endpoint", "", "VMware endpoint (hostname or IP only)")
 	rootCmd.MarkPersistentFlagRequired("vmware-endpoint")
