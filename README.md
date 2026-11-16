@@ -291,3 +291,14 @@ volume before retrying. Remove that volume's `change_id` metadata with
 `openstack volume unset --property change_id VOLUME_ID` to force a full copy
 of the enlarged disk. Migratekit refuses to attach a destination volume that is
 smaller than the current source disk. It does not resize Cinder volumes itself.
+
+### Recovering an interrupted migration
+
+An abrupt process exit can leave a VMware snapshot named `migratekit`. In a
+noninteractive invocation, review the snapshot and stop the previous migration
+before retrying with `--delete-existing-snapshot`. This explicit option removes
+one matching snapshot and waits for consolidation to complete before starting
+another migration cycle. Other snapshots and child snapshots are preserved.
+Multiple matching snapshots require manual review and cleanup. Review target
+volume attachments separately before retrying. Interactive invocations retain
+the confirmation prompt when the option is omitted.
