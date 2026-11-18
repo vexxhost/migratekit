@@ -84,6 +84,7 @@ var (
 	osType                 string
 	enableQemuGuestAgent   bool
 	guestNetworkConfigs    []string
+	luksKeyFiles           []string
 )
 
 var activeSourceLease *vmware.MigrationLease
@@ -94,6 +95,10 @@ var rootCmd = &cobra.Command{
 	Short: "Near-live migration toolkit for VMware to OpenStack",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		// Validate before authentication, replication or shutting down the source.
+		keyArgs, keyErr := validateLUKSKeyOptions(luksKeyFiles, enablev2v, cmd.Name())
+		if keyErr != nil {
+			return keyErr
+		}
 		if err := validateGuestNetworkOptions(guestNetworkConfigs, enablev2v, cmd.Name()); err != nil {
 			return err
 		}
@@ -210,6 +215,7 @@ var rootCmd = &cobra.Command{
 
 		ctx = context.WithValue(ctx, "enableQemuGuestAgent", enableQemuGuestAgent)
 		ctx = context.WithValue(ctx, "guestNetworkConfigs", guestNetworkConfigs)
+		ctx = context.WithValue(ctx, "luksKeys", keyArgs)
 
 		cmd.SetContext(ctx)
 
@@ -341,6 +347,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&deleteExistingSnapshot, "delete-existing-snapshot", false, "Delete and consolidate an existing migratekit snapshot after the previous migration has stopped")
 
 	rootCmd.PersistentFlags().BoolVar(&debug, "debug", false, "Enable debug logging")
+	rootCmd.PersistentFlags().StringArrayVar(&luksKeyFiles, "luks-key-file", nil, "LUKS unlock key file for conversion (SELECTOR=PATH, where SELECTOR is all, a LUKS UUID, or a libguestfs device path); repeat for multiple keys")
 
 	rootCmd.PersistentFlags().StringVar(&endpoint, "vmware-endpoint", "", "VMware endpoint (hostname or IP only)")
 	rootCmd.MarkPersistentFlagRequired("vmware-endpoint")
@@ -463,6 +470,13 @@ func prepareMigrationSnapshot(ctx context.Context, vm *object.VirtualMachine, al
 		return fmt.Errorf("waiting for existing snapshot removal: %w", err)
 	}
 	return nil
+}
+
+func validateLUKSKeyOptions(values []string, runV2V bool, command string) ([]string, error) {
+	if len(values) > 0 && (command != "cutover" || !runV2V) {
+		return nil, errors.New("--luks-key-file requires cutover with --run-v2v=true")
+	}
+	return vmware_nbdkit.LUKSKeyFileArgs(values)
 }
 
 func validateGuestNetworkOptions(configs []string, runV2V bool, command string) error {
