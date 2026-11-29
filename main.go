@@ -66,6 +66,7 @@ var (
 	endpoint               string
 	username               string
 	password               string
+	vmwareInsecure         bool
 	path                   string
 	compressionMethod      CompressionMethodOpts = Skipz
 	flavorId               string
@@ -107,14 +108,14 @@ var rootCmd = &cobra.Command{
 		// 	log.Fatal("Invalid bus type: ", busType, ". Valid options are: ", validBuses)
 		// }
 
-		thumbprint, err := vmware.GetEndpointThumbprint(endpointUrl)
+		thumbprint, err := vmware.GetEndpointThumbprint(endpointUrl, vmwareInsecure)
 		if err != nil {
 			return err
 		}
 
 		ctx := cmd.Context()
 
-		soapClient := soap.NewClient(endpointUrl, true)
+		soapClient := soap.NewClient(endpointUrl, vmwareInsecure)
 		vimClient, err := vim25.NewClient(ctx, soapClient)
 		if err != nil {
 			log.WithError(err).Error("Failed to create VMware client")
@@ -344,6 +345,8 @@ func init() {
 
 	rootCmd.PersistentFlags().StringVar(&path, "vmware-path", "", "VMware VM path (e.g. '/Datacenter/vm/VM')")
 	rootCmd.MarkPersistentFlagRequired("vmware-path")
+
+	rootCmd.PersistentFlags().BoolVar(&vmwareInsecure, "vmware-insecure", false, "Skip TLS certificate verification for the vCenter endpoint (only for self-signed certificates; disables MITM protection)")
 
 	rootCmd.PersistentFlags().Var(enumflag.New(&compressionMethod, "compression-method", CompressionMethodOptsIds, enumflag.EnumCaseInsensitive), "compression-method", "Specifies the compression method to use for the disk")
 
