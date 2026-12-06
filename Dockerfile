@@ -20,13 +20,13 @@ ENTRYPOINT ["/usr/local/bin/migratekit"]
 FROM fedora:44 AS openvddk-download
 # The upstream release is Linux x86-64 only. Verify both the release archive
 # and its file manifest, and retain the license, notices and SBOM with it.
-ADD --checksum=sha256:4f50188fcfe9dc8c0e523a05359bee16c12f990f812332548f5b00a4c2252687 \
-    https://github.com/openvddk/openvddk/releases/download/v0.7.4/openvddk-evalkit-0.7.4-94926da2f764.tar.gz /tmp/openvddk.tar.gz
+ADD --checksum=sha256:69d835a52dd88ac89e5ab55140476e3f4b6b74292eb7a589cbe3214445aae59e \
+    https://github.com/openvddk/openvddk/releases/download/v0.7.5/openvddk-runtime-0.7.5-d7262efa169c.tar.gz /tmp/openvddk.tar.gz
 RUN test "$(uname -m)" = x86_64 && \
     mkdir -p /opt/openvddk && \
     tar -xzf /tmp/openvddk.tar.gz --strip-components=1 -C /opt/openvddk && \
     cd /opt/openvddk && sha256sum -c SHA256SUMS && \
-    ln -s lib lib64
+    test "$(readlink lib64)" = lib
 
 FROM runtime AS openvddk
 COPY --from=openvddk-download /opt/openvddk/ /usr/lib64/vmware-vix-disklib/

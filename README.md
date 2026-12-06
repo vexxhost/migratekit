@@ -51,7 +51,7 @@ mount.
 
 [OpenVDDK](https://github.com/openvddk/openvddk) is an independent, Apache-2.0
 implementation of the VDDK read interface. The default `main` image bundles
-OpenVDDK 0.7.4 for Linux x86-64, with a pinned release checksum. It uses the
+OpenVDDK 0.7.5 for Linux x86-64, with a pinned release checksum. It uses the
 existing nbdkit VDDK plugin for full copies and CBT incremental replication.
 
 The migration and cutover commands below use the bundled library automatically.
@@ -78,7 +78,7 @@ transports from Migratekit's transport list. For NBDSSL, the ESXi certificate
 must match the NFC ticket's thumbprint. NBD sends disk data without encryption.
 Local VMDK file access, SAN transport and writing source disks are unsupported
 by OpenVDDK. This image does not enable HotAdd. See the upstream
-[requirements and known differences](https://github.com/openvddk/openvddk/blob/v0.7.4/evalkit/KNOWN-DIFFERENCES.md)
+[requirements and known differences](https://github.com/openvddk/openvddk/blob/v0.7.5/evalkit/KNOWN-DIFFERENCES.md)
 before choosing the library for a migration.
 
 ### Using VMware VDDK instead (optional)
