@@ -20,9 +20,10 @@ func TestStartDoesNotLogPassword(t *testing.T) {
 	t.Cleanup(func() { logger.SetOutput(oldOutput); logger.SetLevel(oldLevel) })
 	secret := "test-password-not-for-logs"
 	dir := t.TempDir()
+	socket := filepath.Join(dir, "nbdkit.sock")
 	server := &NbdkitServer{
-		cmd:     exec.Command("true", "password="+secret),
-		socket:  filepath.Join(dir, "nbdkit.sock"),
+		cmd:     exec.Command("true", "--unix="+socket, "server=vcenter.example", "password="+secret),
+		socket:  socket,
 		pidFile: filepath.Join(dir, "nbdkit.pid"),
 	}
 	if err := os.WriteFile(server.pidFile, []byte("1"), 0600); err != nil {
@@ -34,10 +35,16 @@ func TestStartDoesNotLogPassword(t *testing.T) {
 	if err := server.cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(output.String(), secret) {
+	logged := output.String()
+	if strings.Contains(logged, secret) {
 		t.Fatal("debug logs contain VMware password")
 	}
-	if !strings.Contains(output.String(), server.socket) {
-		t.Fatal("debug log should identify the nbdkit socket")
+	for _, want := range []string{server.socket, "server=vcenter.example", "password=REDACTED"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("debug log missing %q: %s", want, logged)
+		}
+	}
+	if !strings.Contains(strings.Join(server.cmd.Args, " "), "password="+secret) {
+		t.Fatal("command arguments should keep the real password for nbdkit")
 	}
 }
