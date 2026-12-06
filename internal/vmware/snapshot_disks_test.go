@@ -14,8 +14,9 @@ func TestValidateSnapshotDisks(t *testing.T) {
 			"flat-v2":   &types.VirtualDiskFlatVer2BackingInfo{DiskMode: mode},
 			"sparse-v1": &types.VirtualDiskSparseVer1BackingInfo{DiskMode: mode},
 			"sparse-v2": &types.VirtualDiskSparseVer2BackingInfo{DiskMode: mode},
-			"sesparse":  &types.VirtualDiskSeSparseBackingInfo{DiskMode: mode},
-			"rdm":       &types.VirtualDiskRawDiskMappingVer1BackingInfo{DiskMode: mode},
+			"sesparse":   &types.VirtualDiskSeSparseBackingInfo{DiskMode: mode},
+			"rdm":        &types.VirtualDiskRawDiskMappingVer1BackingInfo{DiskMode: mode},
+			"local-pmem": &types.VirtualDiskLocalPMemBackingInfo{DiskMode: mode},
 		} {
 			t.Run(name+"/"+mode, func(t *testing.T) {
 				devices := []types.BaseVirtualDevice{
