@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -15,11 +16,32 @@ type NbdkitServer struct {
 	pidFile string
 }
 
+func redactedCommandString(cmd *exec.Cmd) string {
+	if len(cmd.Args) == 0 {
+		return cmd.Path
+	}
+
+	args := make([]string, len(cmd.Args))
+	args[0] = cmd.Path
+	if args[0] == "" {
+		args[0] = cmd.Args[0]
+	}
+	for i, arg := range cmd.Args[1:] {
+		if strings.HasPrefix(arg, "password=") {
+			args[i+1] = "password=REDACTED"
+		} else {
+			args[i+1] = arg
+		}
+	}
+
+	return strings.Join(args, " ")
+}
+
 func (s *NbdkitServer) Start() error {
 	s.cmd.Stdout = os.Stdout
 	s.cmd.Stderr = os.Stderr
 
-	log.Debug("Running command: ", s.cmd)
+	log.Debug("Running command: ", redactedCommandString(s.cmd))
 	if err := s.cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start nbdkit server: %w", err)
 	}
