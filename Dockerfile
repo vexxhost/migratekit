@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.6
 
-FROM fedora:44 AS build
+FROM fedora:46 AS build
 RUN dnf install -y golang libnbd-devel
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -8,7 +8,7 @@ RUN go mod download
 COPY . .
 RUN go build -o /migratekit main.go
 
-FROM fedora:44 AS runtime
+FROM fedora:46 AS runtime
 ARG VIRTIO_WIN_PACKAGE=virtio-win
 ADD https://fedorapeople.org/groups/virt/virtio-win/virtio-win.repo /etc/yum.repos.d/virtio-win.repo
 RUN \
@@ -18,7 +18,7 @@ RUN \
 COPY --from=build /migratekit /usr/local/bin/migratekit
 ENTRYPOINT ["/usr/local/bin/migratekit"]
 
-FROM fedora:44 AS openvddk-download
+FROM fedora:46 AS openvddk-download
 # The upstream release is Linux x86-64 only. Verify both the release archive
 # and its file manifest, and retain the license, notices and SBOM with it.
 ADD --checksum=sha256:69d835a52dd88ac89e5ab55140476e3f4b6b74292eb7a589cbe3214445aae59e \
