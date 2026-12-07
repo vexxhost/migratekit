@@ -323,6 +323,22 @@ application data on the destination.
 A successful migration or boot does not by itself prove that VMware Tools was
 removed. Check the installed applications and VMware services after conversion.
 
+### Selecting a VirtIO Windows driver package
+
+To qualify a particular VirtIO driver package for Windows guests, select its
+RPM when building the image. This keeps the Fedora and virt-v2v versions
+unchanged:
+
+```bash
+docker buildx build --platform linux/amd64 --load \
+  --build-arg VIRTIO_WIN_PACKAGE=https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.271-1/virtio-win-0.1.271-1.noarch.rpm \
+  -t migratekit:virtio-0.1.271 .
+```
+
+The default uses the `virtio-win` package from the configured repository.
+Validate Windows boot, first-boot driver installation, and disk and network
+access with the selected package before using it for migrations.
+
 ## Contributing
 
 We welcome contributions to this project, we hope to see this project grow and
