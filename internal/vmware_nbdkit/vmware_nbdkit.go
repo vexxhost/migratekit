@@ -16,6 +16,7 @@ import (
 	"github.com/vexxhost/migratekit/internal/target"
 	"github.com/vexxhost/migratekit/internal/vmware"
 	"github.com/vmware/govmomi/object"
+	vimtask "github.com/vmware/govmomi/task"
 	"github.com/vmware/govmomi/vim25/methods"
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
@@ -89,6 +90,10 @@ func (s *NbdkitServers) createSnapshot(ctx context.Context) error {
 
 	info, err := task.WaitForResult(ctx, bar)
 	waitErr := errors.Join(err, ctx.Err())
+	var taskErr vimtask.Error
+	if errors.As(err, &taskErr) {
+		return waitErr
+	}
 	if waitErr != nil || info == nil || info.Result == nil {
 		// Cancellation does not cancel the task already accepted by vCenter.
 		// Recover its reference so the cycle's cleanup can remove the snapshot.
