@@ -233,6 +233,28 @@ that needs preparation. Prepare a snapshot-capable copy and verify its
 application data before retrying; Migratekit does not silently omit the disk
 or change its mode.
 
+### Legacy Windows VMware Tools preparation
+
+The VMware Tools uninstaller on Windows Server 2012 R2 can fail after conversion
+with Windows Installer error 1603, leaving VMware services installed. Driver
+compatibility and VMware Tools removal are separate checks.
+
+For affected Windows Server 2012 R2 guests, remove VMware Tools with its
+supported Windows uninstaller while the guest still runs on VMware, and complete
+any restart required by that installer. Keep vSphere console access available in
+case removing VMware Tools drops virtual NIC drivers, and confirm that the
+guest boots and its disks and management access work before proceeding with the
+final migration.
+
+Migratekit normally requests guest shutdown through VMware Tools. After removing
+Tools, shut down the source from inside Windows and verify that vSphere reports
+it as powered off before running `cutover`. Keep the source powered off while
+the destination boots, then check disk access, networking, the guest agent, and
+application data on the destination.
+
+A successful migration or boot does not by itself prove that VMware Tools was
+removed. Check the installed applications and VMware services after conversion.
+
 ## Contributing
 
 We welcome contributions to this project, we hope to see this project grow and
