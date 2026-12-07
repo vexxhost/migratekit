@@ -3,6 +3,7 @@ package vmware
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vmware/govmomi"
@@ -11,6 +12,7 @@ import (
 	"github.com/vmware/govmomi/simulator"
 	"github.com/vmware/govmomi/vim25/methods"
 	"github.com/vmware/govmomi/vim25/soap"
+	"github.com/vmware/govmomi/vim25/types"
 )
 
 func leaseFixture(t *testing.T) (*govmomi.Client, *object.VirtualMachine) {
@@ -113,5 +115,39 @@ func TestCanceledLeaseClaimCanBeSettledAndReleased(t *testing.T) {
 	_, owner, err := migrationLeaseState(ctx, vm)
 	if err != nil || owner != "" {
 		t.Fatalf("canceled claim leaked its marker: owner=%q err=%v", owner, err)
+	}
+}
+
+type pollFaultLeaseRequest struct {
+	soap.RoundTripper
+	failed atomic.Bool
+}
+
+func (r *pollFaultLeaseRequest) RoundTrip(ctx context.Context, req, res soap.HasFault) error {
+	if _, ok := req.(*methods.WaitForUpdatesExBody); ok && r.failed.CompareAndSwap(false, true) {
+		return soap.WrapSoapFault(&soap.Fault{
+			String: "transient collector fault",
+			Detail: struct {
+				Fault types.AnyType `xml:",any,typeattr"`
+			}{Fault: &types.InvalidCollectorVersion{}},
+		})
+	}
+	return r.RoundTripper.RoundTrip(ctx, req, res)
+}
+
+func TestPollingSoapFaultPreservesPendingLease(t *testing.T) {
+	client, vm := leaseFixture(t)
+	ctx := context.Background()
+	client.Client.RoundTripper = &pollFaultLeaseRequest{RoundTripper: client.Client.RoundTripper}
+	lease, err := AcquireMigrationLease(ctx, vm, false)
+	if err == nil || lease == nil {
+		t.Fatalf("expected non-nil pending lease and error on collector SOAP fault: lease=%v err=%v", lease, err)
+	}
+	if err := lease.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, owner, err := migrationLeaseState(ctx, vm)
+	if err != nil || owner != "" {
+		t.Fatalf("collector SOAP fault leaked lease marker: owner=%q err=%v", owner, err)
 	}
 }

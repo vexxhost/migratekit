@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/vmware/govmomi/object"
+	vimtask "github.com/vmware/govmomi/task"
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
 )
@@ -67,7 +68,7 @@ func AcquireMigrationLease(ctx context.Context, vm *object.VirtualMachine, recov
 	}
 	lease.pending = task
 	waitErr := task.Wait(ctx)
-	var failed interface{ Fault() types.BaseMethodFault }
+	var failed vimtask.Error
 	if errors.As(waitErr, &failed) {
 		return nil, fmt.Errorf("claiming source migration lease: %w", waitErr)
 	}
@@ -81,7 +82,7 @@ func AcquireMigrationLease(ctx context.Context, vm *object.VirtualMachine, recov
 func (l *MigrationLease) Release(ctx context.Context) error {
 	if !l.acquired {
 		waitErr := l.pending.Wait(ctx)
-		var failed interface{ Fault() types.BaseMethodFault }
+		var failed vimtask.Error
 		if errors.As(waitErr, &failed) {
 			return nil // A definitively failed claim never owned the marker.
 		}
