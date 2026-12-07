@@ -379,6 +379,36 @@ the drivers for Server 2022 or Server 2025. Other Migratekit fixes are separate
 from this package selection; qualify full copy, incremental replication,
 cutover, firstboot, networking and data integrity with the complete build.
 
+### OpenStack API request timeouts
+
+Each OpenStack HTTP request, including reading its response body, has a
+two-minute timeout. A stalled API request returns an error so migration
+cleanup can run. Disk copying and asynchronous operation polling do not share
+this request deadline. Set `MIGRATEKIT_OPENSTACK_REQUEST_TIMEOUT` to a positive
+Go duration, for example `10m`, when individual API requests need more time.
+Pass this variable into the Docker container explicitly with `-e`.
+A timed-out resource-creation request may still have
+been accepted by the cloud; inspect resource state before retrying.
+
+### Resizing VMware disks between cycles
+
+If a VMware disk grows between replication cycles, enlarge its existing Cinder
+volume before retrying. Remove that volume's `change_id` metadata with
+`openstack volume unset --property change_id VOLUME_ID` to force a full copy
+of the enlarged disk. Migratekit refuses to attach a destination volume that is
+smaller than the current source disk. It does not resize Cinder volumes itself.
+
+### Recovering an interrupted migration
+
+An abrupt process exit can leave a VMware snapshot named `migratekit`. In a
+noninteractive invocation, review the snapshot and stop the previous migration
+before retrying with `--delete-existing-snapshot`. This explicit option removes
+one matching snapshot and waits for consolidation to complete before starting
+another migration cycle. Other snapshots and child snapshots are preserved.
+Multiple matching snapshots require manual review and cleanup. Review target
+volume attachments separately before retrying. Interactive invocations retain
+the confirmation prompt when the option is omitted.
+
 ## Contributing
 
 We welcome contributions to this project, we hope to see this project grow and
@@ -417,34 +447,6 @@ any of the commands that you need to run for development.
 
 ## Support
 
-### OpenStack API request timeouts
-
-Each OpenStack HTTP request, including reading its response body, has a
-two-minute timeout. A stalled API request returns an error so migration
-cleanup can run. Disk copying and asynchronous operation polling do not share
-this request deadline. Set `MIGRATEKIT_OPENSTACK_REQUEST_TIMEOUT` to a positive
-Go duration, for example `10m`, when individual API requests need more time.
-Pass this variable into the Docker container explicitly with `-e`.
-A timed-out resource-creation request may still have
-been accepted by the cloud; inspect resource state before retrying.
-
 If you need help with using Migratekit, you can either open an issue to get
 help from the community or you can contact [VEXXHOST](https://vexxhost.com/contact-us/)
 for professional support with VMware migration or OpenStack.
-
-If a VMware disk grows between replication cycles, enlarge its existing Cinder
-volume before retrying. Remove that volume's `change_id` metadata with
-`openstack volume unset --property change_id VOLUME_ID` to force a full copy
-of the enlarged disk. Migratekit refuses to attach a destination volume that is
-smaller than the current source disk. It does not resize Cinder volumes itself.
-
-### Recovering an interrupted migration
-
-An abrupt process exit can leave a VMware snapshot named `migratekit`. In a
-noninteractive invocation, review the snapshot and stop the previous migration
-before retrying with `--delete-existing-snapshot`. This explicit option removes
-one matching snapshot and waits for consolidation to complete before starting
-another migration cycle. Other snapshots and child snapshots are preserved.
-Multiple matching snapshots require manual review and cleanup. Review target
-volume attachments separately before retrying. Interactive invocations retain
-the confirmation prompt when the option is omitted.
