@@ -202,6 +202,27 @@ with the network once it has been migrated to the OpenStack cloud.
 
 You can use more than one network mapping in case your VMWare machine has more than one.
 
+There are a few optional flags to define the following:
+-  `--security-groups`: A comma separated list of security group UUIDs to apply
+                       to the virtual machines port, if not supplied only the
+                       'default' security group will be applied
+-  `--volume-type`: Openstack volume type to be used for the block devices
+-  `--availability-zone`: Opentack availabiity zone to be associated with both
+                        block device and virtual machine
+-  `--run-v2v`: A flag to disable the running of virt-v2v-in-place against the
+              destination machine.  Should be disabled with caution as it may
+              result in an unbootable instance. To disable flag must be passed
+              with an =false e.g. `--run-v2v=false`
+   `--disk-bus-type`: Flag to define volume disk bus type, currently only supports
+                     scsi and virtio.
+-   `--compression-method`: Compression method: skipz, zlib and none.
+-   `--os-type`: Sets the "os_type" volume (image) metadata variable.
+                 If set to "auto", it tries to recognize the correct operating
+                 system via the VMware GuestId.
+                 Valid values for the most OpenStack installations are "linux"
+                 and "windows"
+-   `--enable-qemu-guest-agent`: Sets the "hw_qemu_guest_agent" volume (image) metadata parameter to "yes".
+
 ### Windows NIC teams
 
 Converting VMware adapters to VirtIO can change their Windows interface
@@ -245,27 +266,6 @@ standby reports an external-connectivity failure or traffic stops when the
 active link fails, investigate the guest driver and destination network before
 accepting the team. Do not treat a successful disk conversion as qualification
 of the destination's teaming behavior.
-
-There are a few optional flags to define the following:
--  `--security-groups`: A comma separated list of security group UUIDs to apply
-                       to the virtual machines port, if not supplied only the
-                       'default' security group will be applied
--  `--volume-type`: Openstack volume type to be used for the block devices
--  `--availability-zone`: Opentack availabiity zone to be associated with both
-                        block device and virtual machine
--  `--run-v2v`: A flag to disable the running of virt-v2v-in-place against the
-              destination machine.  Should be disabled with caution as it may
-              result in an unbootable instance. To disable flag must be passed
-              with an =false e.g. `--run-v2v=false`
-   `--disk-bus-type`: Flag to define volume disk bus type, currently only supports
-                     scsi and virtio.
--   `--compression-method`: Compression method: skipz, zlib and none.
--   `--os-type`: Sets the "os_type" volume (image) metadata variable.
-                 If set to "auto", it tries to recognize the correct operating
-                 system via the VMware GuestId.
-                 Valid values for the most OpenStack installations are "linux"
-                 and "windows"
--   `--enable-qemu-guest-agent`: Sets the "hw_qemu_guest_agent" volume (image) metadata parameter to "yes".
 
 ### Independent VMware disks
 
