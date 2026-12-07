@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -107,7 +109,7 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 
-		ctx := context.TODO()
+		ctx := cmd.Context()
 
 		soapClient := soap.NewClient(endpointUrl, true)
 		vimClient, err := vim25.NewClient(ctx, soapClient)
@@ -368,7 +370,9 @@ func init() {
 }
 
 func main() {
-	if err := rootCmd.Execute(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := rootCmd.ExecuteContext(ctx); err != nil {
 		os.Exit(1)
 	}
 }
