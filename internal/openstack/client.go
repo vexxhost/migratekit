@@ -257,7 +257,7 @@ func (c *ClientSet) EnsurePortsForVirtualMachine(ctx context.Context, vm *object
 	return networks, nil
 }
 
-func (c *ClientSet) CreateResourcesForVirtualMachine(ctx context.Context, vm *object.VirtualMachine, flavor string, networks []servers.Network, availabilityZone string) error {
+func (c *ClientSet) CreateResourcesForVirtualMachine(ctx context.Context, vm *object.VirtualMachine, flavor string, networks []servers.Network, availabilityZone string, configDrive bool) error {
 	var o mo.VirtualMachine
 	err := vm.Properties(ctx, vm.Reference(), []string{"config"}, &o)
 	if err != nil {
@@ -288,13 +288,18 @@ func (c *ClientSet) CreateResourcesForVirtualMachine(ctx context.Context, vm *ob
 		diskIndex++
 	}
 
-	server, err := servers.Create(ctx, c.Compute, servers.CreateOpts{
+	createOpts := servers.CreateOpts{
 		Name:             o.Config.Name,
 		FlavorRef:        flavor,
 		Networks:         networks,
 		BlockDevice:      blockDevices,
 		AvailabilityZone: availabilityZone,
-	}, servers.SchedulerHintOpts{}).Extract()
+	}
+	if configDrive {
+		createOpts.ConfigDrive = &configDrive
+	}
+
+	server, err := servers.Create(ctx, c.Compute, createOpts, servers.SchedulerHintOpts{}).Extract()
 	if err != nil {
 		return err
 	}

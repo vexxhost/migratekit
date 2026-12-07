@@ -246,6 +246,11 @@ There are a few optional flags to define the following:
                  Valid values for the most OpenStack installations are "linux"
                  and "windows"
 -   `--enable-qemu-guest-agent`: Sets the "hw_qemu_guest_agent" volume (image) metadata parameter to "yes".
+-   `--config-drive`: (`cutover` only) Supplies destination metadata and network
+                      configuration on a local config drive for guests that
+                      support the OpenStack ConfigDrive datasource (such as
+                      multi-interface cloud-init guests or networks with DHCP
+                      disabled).
 
 ### Windows NIC teams
 
