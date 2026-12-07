@@ -38,7 +38,11 @@ func TestLUKSKeyFileValidation(t *testing.T) {
 	if err := os.WriteFile(colonFile, []byte("example-passphrase"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"", "all", "all=", "=" + dir, "inline:key:value=" + dir, "all=" + dir, "all=" + filepath.Join(dir, "missing"), "all=" + colonFile} {
+	emptyFile := filepath.Join(dir, "empty-key")
+	if err := os.WriteFile(emptyFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"", "all", "all=", "=" + dir, "inline:key:value=" + dir, "all=" + dir, "all=" + filepath.Join(dir, "missing"), "all=" + colonFile, "all=" + emptyFile} {
 		t.Run(value, func(t *testing.T) {
 			if _, err := LUKSKeyFileArgs([]string{value}); err == nil {
 				t.Fatal("invalid key specification was accepted")

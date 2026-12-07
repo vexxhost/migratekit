@@ -441,6 +441,29 @@ Without it, guest IP configuration is unchanged by
 this option. See [virt-v2v's documentation](https://libguestfs.org/virt-v2v.1.html)
 for supported Windows versions and field syntax.
 
+### LUKS keys during conversion
+
+Replication copies encrypted disks as ciphertext. When converting a LUKS guest
+with `cutover --run-v2v=true`, provide an unlock passphrase through a regular
+file readable inside the container:
+
+```console
+migratekit ... cutover --luks-key-file all=/run/secrets/luks-root ...
+```
+
+Mount the file read-only when using Docker. Repeat `--luks-key-file` for multiple
+keys. The selector before `=` can be `all`, a LUKS UUID, or a libguestfs device
+path such as `/dev/sda2`. Prefer a UUID when disk ordering can change. Invalid
+selectors and unreadable files fail before authentication or source shutdown.
+File paths cannot contain colons because virt-v2v uses colons to separate fields.
+
+Migratekit forwards file references to [virt-v2v's `--key` option](https://www.libguestfs.org/virt-v2v.1.html),
+keeping passphrase values out of its command arguments. The destination remains
+encrypted and still needs its normal boot-time unlock method. This option is
+for conversion; it does not transfer TPM state or configure automatic unlock.
+Passphrase validity is checked during final conversion, after source shutdown.
+If a key is rejected, keep the source off, correct the key file, and retry.
+
 ## Contributing
 
 We welcome contributions to this project, we hope to see this project grow and
@@ -498,26 +521,3 @@ migration and verify that its workers have stopped before using the explicit
 attachments as well. Snapshot recovery and attachment cleanup are separate from
 the lease; this option does not automatically remove either resource. Never use
 recovery to replace a lease held by an active migration.
-
-### LUKS keys during conversion
-
-Replication copies encrypted disks as ciphertext. When converting a LUKS guest
-with `cutover --run-v2v=true`, provide an unlock passphrase through a regular
-file readable inside the container:
-
-```console
-migratekit ... cutover --luks-key-file all=/run/secrets/luks-root ...
-```
-
-Mount the file read-only when using Docker. Repeat `--luks-key-file` for multiple
-keys. The selector before `=` can be `all`, a LUKS UUID, or a libguestfs device
-path such as `/dev/sda2`. Prefer a UUID when disk ordering can change. Invalid
-selectors and unreadable files fail before authentication or source shutdown.
-File paths cannot contain colons because virt-v2v uses colons to separate fields.
-
-Migratekit forwards file references to [virt-v2v's `--key` option](https://www.libguestfs.org/virt-v2v.1.html),
-keeping passphrase values out of its command arguments. The destination remains
-encrypted and still needs its normal boot-time unlock method. This option is
-for conversion; it does not transfer TPM state or configure automatic unlock.
-Passphrase validity is checked during final conversion, after source shutdown.
-If a key is rejected, keep the source off, correct the key file, and retry.

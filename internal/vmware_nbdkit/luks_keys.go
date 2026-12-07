@@ -36,6 +36,9 @@ func LUKSKeyFileArgs(values []string) ([]string, error) {
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("LUKS key file for %s must be a regular file", selector)
 		}
+		if info.Size() == 0 {
+			return nil, fmt.Errorf("LUKS key file for %s must not be empty", selector)
+		}
 		file, err := os.Open(filename)
 		if err != nil {
 			return nil, fmt.Errorf("opening LUKS key file for %s: %w", selector, err)
