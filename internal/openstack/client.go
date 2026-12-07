@@ -288,14 +288,18 @@ func (c *ClientSet) CreateResourcesForVirtualMachine(ctx context.Context, vm *ob
 		diskIndex++
 	}
 
-	server, err := servers.Create(ctx, c.Compute, servers.CreateOpts{
+	createOpts := servers.CreateOpts{
 		Name:             o.Config.Name,
 		FlavorRef:        flavor,
 		Networks:         networks,
 		BlockDevice:      blockDevices,
 		AvailabilityZone: availabilityZone,
-		ConfigDrive:      &configDrive,
-	}, servers.SchedulerHintOpts{}).Extract()
+	}
+	if configDrive {
+		createOpts.ConfigDrive = &configDrive
+	}
+
+	server, err := servers.Create(ctx, c.Compute, createOpts, servers.SchedulerHintOpts{}).Extract()
 	if err != nil {
 		return err
 	}
