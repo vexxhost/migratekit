@@ -12,11 +12,19 @@ func TestGuestNetworkConfigKeepsCommaSeparatedFields(t *testing.T) {
 	}
 	previous := guestNetworkConfigs
 	t.Cleanup(func() { guestNetworkConfigs = previous })
-	err := rootCmd.ParseFlags([]string{"--guest-network-config", want[0], "--guest-network-config", want[1]})
+	guestNetworkConfigs = nil
+	err := cutoverCmd.ParseFlags([]string{"--guest-network-config", want[0], "--guest-network-config", want[1]})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(guestNetworkConfigs, want) {
 		t.Fatalf("guest network configuration split or changed: %#v", guestNetworkConfigs)
+	}
+}
+
+func TestGuestNetworkConfigRejectedOnMigrate(t *testing.T) {
+	err := migrateCmd.ParseFlags([]string{"--guest-network-config", "00:11:22:33:44:55:ip:192.0.2.10,,24"})
+	if err == nil {
+		t.Fatal("expected migrate command to reject --guest-network-config")
 	}
 }

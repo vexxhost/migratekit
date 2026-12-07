@@ -94,7 +94,7 @@ var rootCmd = &cobra.Command{
 	Short: "Near-live migration toolkit for VMware to OpenStack",
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		// Validate before authentication, replication or shutting down the source.
-		if err := validateGuestNetworkOptions(guestNetworkConfigs, enablev2v); err != nil {
+		if err := validateGuestNetworkOptions(guestNetworkConfigs, enablev2v, cmd.Name()); err != nil {
 			return err
 		}
 		if debug {
@@ -341,7 +341,6 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&deleteExistingSnapshot, "delete-existing-snapshot", false, "Delete and consolidate an existing migratekit snapshot after the previous migration has stopped")
 
 	rootCmd.PersistentFlags().BoolVar(&debug, "debug", false, "Enable debug logging")
-	rootCmd.PersistentFlags().StringArrayVar(&guestNetworkConfigs, "guest-network-config", nil, "Windows guest static IP configuration forwarded to virt-v2v --mac (MAC:ip:ADDRESS,GATEWAY,PREFIX[,DNS...]); repeat for multiple NICs")
 
 	rootCmd.PersistentFlags().StringVar(&endpoint, "vmware-endpoint", "", "VMware endpoint (hostname or IP only)")
 	rootCmd.MarkPersistentFlagRequired("vmware-endpoint")
@@ -381,6 +380,7 @@ func init() {
 
 	cutoverCmd.Flags().BoolVar(&enablev2v, "run-v2v", true, "Run virt2v-inplace on destination VM")
 	cutoverCmd.Flags().BoolVar(&configDrive, "config-drive", false, "Provide destination metadata and network configuration on a config drive")
+	cutoverCmd.Flags().StringArrayVar(&guestNetworkConfigs, "guest-network-config", nil, "Windows guest static IP configuration forwarded to virt-v2v --mac (MAC:ip:ADDRESS,GATEWAY,PREFIX[,DNS...]); repeat for multiple NICs")
 
 	cutoverCmd.Flags().StringVar(&availabilityZone, "availability-zone", "", "OpenStack availability zone for blockdevice & server")
 	cutoverCmd.MarkFlagRequired("availability-zone")
@@ -465,9 +465,9 @@ func prepareMigrationSnapshot(ctx context.Context, vm *object.VirtualMachine, al
 	return nil
 }
 
-func validateGuestNetworkOptions(configs []string, runV2V bool) error {
-	if len(configs) > 0 && !runV2V {
-		return fmt.Errorf("--guest-network-config requires --run-v2v=true")
+func validateGuestNetworkOptions(configs []string, runV2V bool, command string) error {
+	if len(configs) > 0 && (command != "cutover" || !runV2V) {
+		return fmt.Errorf("--guest-network-config requires cutover with --run-v2v=true")
 	}
 	for _, config := range configs {
 		mac, addresses, found := strings.Cut(config, ":ip:")
