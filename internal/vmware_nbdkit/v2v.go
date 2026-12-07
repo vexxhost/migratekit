@@ -10,6 +10,7 @@ import (
 	log "github.com/sirupsen/logrus"
 	"github.com/vexxhost/migratekit/internal/target"
 	"github.com/vmware/govmomi/vim25/mo"
+	"github.com/vmware/govmomi/vim25/types"
 )
 
 type libvirtDomain struct {
@@ -96,20 +97,26 @@ func (s *NbdkitServers) buildLibvirtXML(ctx context.Context, targets []*migratio
 	if err != nil {
 		return nil, err
 	}
+	return buildDomainXML(vm.Config, targets)
+}
 
-	memoryKiB := int64(vm.Config.Hardware.MemoryMB) * 1024
+func buildDomainXML(config *types.VirtualMachineConfigInfo, targets []*migrationTarget) ([]byte, error) {
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("no disks available for virt-v2v")
+	}
+	memoryKiB := int64(config.Hardware.MemoryMB) * 1024
 	if memoryKiB == 0 {
 		memoryKiB = 1048576
 	}
 
-	vcpu := vm.Config.Hardware.NumCPU
+	vcpu := config.Hardware.NumCPU
 	if vcpu == 0 {
 		vcpu = 1
 	}
 
 	domain := libvirtDomain{
 		Type: "kvm",
-		Name: vm.Config.Name,
+		Name: config.Name,
 		Memory: libvirtMemory{
 			Unit:  "KiB",
 			Value: memoryKiB,

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	log "github.com/sirupsen/logrus"
@@ -44,9 +45,25 @@ type NbdkitServer struct {
 }
 
 type migrationTarget struct {
-	Server *NbdkitServer
-	Target target.Target
-	Path   string
+	Server        *NbdkitServer
+	Target        target.Target
+	Path          string
+	NeedFullCopy  bool
+	TargetIsClean bool
+}
+
+func (mt *migrationTarget) connect(ctx context.Context) error {
+	var err error
+	// Capture freshness before Connect can create the destination volume.
+	mt.NeedFullCopy, mt.TargetIsClean, err = target.NeedsFullCopy(ctx, mt.Target)
+	if err != nil {
+		return err
+	}
+	if err := mt.Target.Connect(ctx); err != nil {
+		return err
+	}
+	mt.Path, err = mt.Target.GetPath(ctx)
+	return err
 }
 
 func NewNbdkitServers(vddk *VddkConfig, vm *object.VirtualMachine) *NbdkitServers {
@@ -222,26 +239,30 @@ func disconnectMigrationTargets(ctx context.Context, targets []*migrationTarget)
 	return errors.Join(errs...)
 }
 
-func (s *NbdkitServers) migrationCycleWithV2V(ctx context.Context) error {
+func (s *NbdkitServers) migrationCycleWithV2V(ctx context.Context) (err error) {
 	targets := []*migrationTarget{}
-	connected := true
+	var targetsMu sync.Mutex
 	defer func() {
-		if connected {
-			err := disconnectMigrationTargets(ctx, targets)
-			if err != nil {
-				log.WithError(err).Error("Failed to disconnect from targets")
-			}
-		}
+		err = errors.Join(err, disconnectMigrationTargets(ctx, targets))
 	}()
 
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(c)
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		<-c
+		select {
+		case <-done:
+			return
+		case <-c:
+		}
 		log.Warn("Received interrupt signal, cleaning up...")
 
-		err := disconnectMigrationTargets(ctx, targets)
+		targetsMu.Lock()
+		interruptedTargets := append([]*migrationTarget(nil), targets...)
+		targetsMu.Unlock()
+		err := disconnectMigrationTargets(ctx, interruptedTargets)
 		if err != nil {
 			log.WithError(err).Fatal("Failed to disconnect from targets")
 		}
@@ -255,39 +276,27 @@ func (s *NbdkitServers) migrationCycleWithV2V(ctx context.Context) error {
 			return err
 		}
 
-		err = t.Connect(ctx)
-		if err != nil {
-			return err
-		}
-
 		mt := &migrationTarget{
 			Server: server,
 			Target: t,
 		}
+		targetsMu.Lock()
 		targets = append(targets, mt)
+		targetsMu.Unlock()
 
-		path, err := t.GetPath(ctx)
-		if err != nil {
+		if err := mt.connect(ctx); err != nil {
 			return err
 		}
-		mt.Path = path
 	}
 
 	for _, mt := range targets {
-		_, err := mt.Server.CopyToTarget(ctx, mt.Target, mt.Path)
+		_, err := mt.Server.CopyToTarget(ctx, mt.Target, mt.Path, mt.NeedFullCopy, mt.TargetIsClean)
 		if err != nil {
 			return err
 		}
 	}
 
-	err := s.RunVirtV2VInPlace(ctx, targets)
-	if err != nil {
-		return err
-	}
-
-	err = disconnectMigrationTargets(ctx, targets)
-	connected = false
-	return err
+	return s.RunVirtV2VInPlace(ctx, targets)
 }
 
 func (s *NbdkitServer) FullCopyToTarget(t target.Target, path string, targetIsClean bool) error {
@@ -395,13 +404,8 @@ func (s *NbdkitServer) IncrementalCopyToTarget(ctx context.Context, t target.Tar
 	return nil
 }
 
-func (s *NbdkitServer) CopyToTarget(ctx context.Context, t target.Target, path string) (*vmware.ChangeID, error) {
+func (s *NbdkitServer) CopyToTarget(ctx context.Context, t target.Target, path string, needFullCopy, targetIsClean bool) (*vmware.ChangeID, error) {
 	snapshotChangeId, err := vmware.GetChangeID(s.Disk)
-	if err != nil {
-		return nil, err
-	}
-
-	needFullCopy, targetIsClean, err := target.NeedsFullCopy(ctx, t)
 	if err != nil {
 		return nil, err
 	}
@@ -422,7 +426,8 @@ func (s *NbdkitServer) CopyToTarget(ctx context.Context, t target.Target, path s
 }
 
 func (s *NbdkitServer) SyncToTarget(ctx context.Context, t target.Target) error {
-	err := t.Connect(ctx)
+	mt := &migrationTarget{Server: s, Target: t}
+	err := mt.connect(ctx)
 	if err != nil {
 		return err
 	}
@@ -442,12 +447,7 @@ func (s *NbdkitServer) SyncToTarget(ctx context.Context, t target.Target) error 
 		os.Exit(1)
 	}()
 
-	path, err := t.GetPath(ctx)
-	if err != nil {
-		return err
-	}
-
-	snapshotChangeId, err := s.CopyToTarget(ctx, t, path)
+	snapshotChangeId, err := s.CopyToTarget(ctx, t, mt.Path, mt.NeedFullCopy, mt.TargetIsClean)
 	if err != nil {
 		return err
 	}
