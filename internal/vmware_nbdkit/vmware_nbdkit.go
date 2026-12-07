@@ -3,6 +3,7 @@ package vmware_nbdkit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"syscall"
@@ -15,6 +16,7 @@ import (
 	"github.com/vexxhost/migratekit/internal/target"
 	"github.com/vexxhost/migratekit/internal/vmware"
 	"github.com/vmware/govmomi/object"
+	vimtask "github.com/vmware/govmomi/task"
 	"github.com/vmware/govmomi/vim25/methods"
 	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
@@ -87,12 +89,31 @@ func (s *NbdkitServers) createSnapshot(ctx context.Context) error {
 	defer cancel()
 
 	info, err := task.WaitForResult(ctx, bar)
-	if err != nil {
-		return err
+	waitErr := errors.Join(err, ctx.Err())
+	var taskErr vimtask.Error
+	if errors.As(err, &taskErr) {
+		return waitErr
 	}
-
-	s.SnapshotRef = info.Result.(types.ManagedObjectReference)
-	return nil
+	if waitErr != nil || info == nil || info.Result == nil {
+		// Cancellation does not cancel the task already accepted by vCenter.
+		// Recover its reference so the cycle's cleanup can remove the snapshot.
+		cleanup, stop := cleanupContext(ctx)
+		defer stop()
+		var recoveryErr error
+		info, recoveryErr = task.WaitForResult(cleanup)
+		if recoveryErr != nil {
+			return errors.Join(waitErr, fmt.Errorf("recovering snapshot task result: %w", recoveryErr))
+		}
+	}
+	if info == nil {
+		return errors.Join(waitErr, errors.New("snapshot task returned no result"))
+	}
+	ref, ok := info.Result.(types.ManagedObjectReference)
+	if !ok || ref.Value == "" {
+		return errors.Join(waitErr, errors.New("snapshot task returned no snapshot reference"))
+	}
+	s.SnapshotRef = ref
+	return waitErr
 }
 
 func (s *NbdkitServers) Start(ctx context.Context) error {
