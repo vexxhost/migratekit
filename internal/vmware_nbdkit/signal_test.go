@@ -99,3 +99,15 @@ func TestCleanupContextSurvivesCancellation(t *testing.T) {
 		t.Fatal("cleanup has no bounded deadline")
 	}
 }
+
+func TestCleanupContextDoesNotBoundUncanceledRun(t *testing.T) {
+	ctx := context.WithValue(context.Background(), "cleanup-test", "preserved")
+	cleanup, stop := cleanupContext(ctx)
+	defer stop()
+	if cleanup.Err() != nil || cleanup.Value("cleanup-test") != "preserved" {
+		t.Fatal("cleanup lost its context values")
+	}
+	if _, ok := cleanup.Deadline(); ok {
+		t.Fatal("uncanceled cleanup should not impose an artificial deadline")
+	}
+}

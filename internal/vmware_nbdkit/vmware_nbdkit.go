@@ -180,7 +180,11 @@ func (s *NbdkitServers) Stop(ctx context.Context) error {
 }
 
 func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+	detached := context.WithoutCancel(ctx)
+	if ctx.Err() == nil {
+		return detached, func() {}
+	}
+	return context.WithTimeout(detached, 2*time.Minute)
 }
 
 func (s *NbdkitServers) MigrationCycle(ctx context.Context, runV2V bool) (err error) {
@@ -231,7 +235,10 @@ func disconnectMigrationTargets(ctx context.Context, targets []*migrationTarget)
 			continue
 		}
 
-		if err := mt.Target.Disconnect(ctx); err != nil {
+		targetCtx, cancel := cleanupContext(ctx)
+		err := mt.Target.Disconnect(targetCtx)
+		cancel()
+		if err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -242,9 +249,7 @@ func disconnectMigrationTargets(ctx context.Context, targets []*migrationTarget)
 func (s *NbdkitServers) migrationCycleWithV2V(ctx context.Context) (err error) {
 	targets := []*migrationTarget{}
 	defer func() {
-		cleanup, cancel := cleanupContext(ctx)
-		defer cancel()
-		err = errors.Join(err, disconnectMigrationTargets(cleanup, targets))
+		err = errors.Join(err, disconnectMigrationTargets(ctx, targets))
 	}()
 
 	for _, server := range s.Servers {
