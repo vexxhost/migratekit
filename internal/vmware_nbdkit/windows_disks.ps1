@@ -14,7 +14,7 @@ using Microsoft.Win32.SafeHandles;
 
 public sealed class MigratekitOnlineResult {
     public string[] Remaining;
-    public string LastError;
+    public Dictionary<string, string> Errors;
 }
 
 public static class MigratekitConvertedDisk {
@@ -256,7 +256,7 @@ public static class MigratekitConvertedDisk {
         }
 
         List<string> remaining = new List<string>();
-        string lastError = null;
+        Dictionary<string, string> errors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < expectedSerials.Length; i++) {
             string expected = expectedSerials[i];
             List<DiskCandidate> matches;
@@ -276,7 +276,7 @@ public static class MigratekitConvertedDisk {
                 }
                 // One alias may have transiently failed IOCTL_STORAGE_GET_DEVICE_NUMBER;
                 // retry rather than immediately failing on an unconfirmed collision.
-                lastError = "Ambiguous converted disk serial: " + expected;
+                errors[expected] = "Ambiguous converted disk serial: " + expected;
                 remaining.Add(expected);
                 continue;
             }
@@ -285,20 +285,21 @@ public static class MigratekitConvertedDisk {
                     remaining.Add(expected);
                 }
             } catch (Exception ex) {
-                lastError = ex.Message;
+                errors[expected] = ex.Message;
                 remaining.Add(expected);
             }
         }
 
         MigratekitOnlineResult result = new MigratekitOnlineResult();
         result.Remaining = remaining.ToArray();
-        result.LastError = lastError;
+        result.Errors = errors;
         return result;
     }
 }
 '@
 
 $remaining = @(__MIGRATEKIT_VOLUME_SERIALS__)
+$errorsBySerial = @{}
 $lastError = $null
 for ($attempt = 0; $attempt -lt 60 -and $remaining.Count -gt 0; $attempt++) {
     $extraPaths = @()
@@ -312,8 +313,10 @@ for ($attempt = 0; $attempt -lt 60 -and $remaining.Count -gt 0; $attempt++) {
     try {
         $result = [MigratekitConvertedDisk]::EnsureAllOnline([string[]]$remaining, [string[]]$extraPaths)
         $remaining = @($result.Remaining)
-        if ($result.LastError) {
-            $lastError = $result.LastError
+        if ($result.Errors) {
+            foreach ($key in $result.Errors.Keys) {
+                $errorsBySerial[$key] = $result.Errors[$key]
+            }
         }
     } catch {
         $inner = $_.Exception.InnerException
@@ -327,6 +330,15 @@ for ($attempt = 0; $attempt -lt 60 -and $remaining.Count -gt 0; $attempt++) {
     }
 }
 if ($remaining.Count -gt 0) {
+    $details = @()
+    foreach ($id in $remaining) {
+        if ($errorsBySerial.ContainsKey($id)) {
+            $details += ($id + ': ' + $errorsBySerial[$id])
+        }
+    }
+    if ($details.Count -gt 0) {
+        throw ('Failed to bring converted volumes online: ' + ($details -join '; '))
+    }
     if ($lastError) {
         throw ('Failed to bring converted volumes online (' + ($remaining -join ', ') + '): ' + $lastError)
     }
