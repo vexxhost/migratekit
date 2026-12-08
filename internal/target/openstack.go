@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -429,12 +430,23 @@ func (t *OpenStack) Disconnect(ctx context.Context) error {
 		}
 	}
 	if owned {
-		if err := volumeattach.Delete(ctx, t.ClientSet.Compute, instanceUUID, volume.ID).ExtractErr(); err != nil {
+		if err := volumeattach.Delete(ctx, t.ClientSet.Compute, instanceUUID, volume.ID).ExtractErr(); err != nil && !gophercloud.ResponseCodeIs(err, http.StatusNotFound) {
 			return err
 		}
-		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		waitCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		defer cancel()
-		if err := volumes.WaitForStatus(ctx, t.ClientSet.BlockStorage, volume.ID, "available"); err != nil {
+		if err := volumes.WaitForStatus(waitCtx, t.ClientSet.BlockStorage, volume.ID, "available"); err != nil {
+			return errors.Join(errors.New("timed out waiting for volume to be available"), err)
+		}
+		t.attachmentRequested = false
+		return nil
+	}
+	// Nova may already have cleared its attachment record while Cinder is still
+	// finishing detach; wait for the volume to become available before returning.
+	if volume.Status == "detaching" && (t.attachmentRequested || len(volume.Attachments) == 0) {
+		waitCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+		defer cancel()
+		if err := volumes.WaitForStatus(waitCtx, t.ClientSet.BlockStorage, volume.ID, "available"); err != nil {
 			return errors.Join(errors.New("timed out waiting for volume to be available"), err)
 		}
 		t.attachmentRequested = false
