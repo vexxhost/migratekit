@@ -1,20 +1,30 @@
 package nbdkit
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	log "github.com/sirupsen/logrus"
 )
 
+const gracefulStopTimeout = 5 * time.Second
+
 type NbdkitServer struct {
-	cmd     *exec.Cmd
-	socket  string
-	pidFile string
+	cmd      *exec.Cmd
+	socket   string
+	pidFile  string
+	tmpDir   string
+	waitDone chan struct{}
+	waitErr  error
+	mu       sync.Mutex
+	stopped  bool
 }
 
 func redactedCommandString(cmd *exec.Cmd) string {
@@ -38,25 +48,66 @@ func redactedCommandString(cmd *exec.Cmd) string {
 	return strings.Join(args, " ")
 }
 
-func (s *NbdkitServer) Start() error {
+func (s *NbdkitServer) cleanupFiles() {
+	if s.socket != "" {
+		_ = os.Remove(s.socket)
+	}
+	if s.pidFile != "" {
+		_ = os.Remove(s.pidFile)
+	}
+	if s.tmpDir != "" {
+		_ = os.RemoveAll(s.tmpDir)
+	}
+}
+
+func (s *NbdkitServer) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		s.cleanupFiles()
+		return err
+	}
+
 	s.cmd.Stdout = os.Stdout
 	s.cmd.Stderr = os.Stderr
 
 	log.Debug("Running command: ", redactedCommandString(s.cmd))
 	if err := s.cmd.Start(); err != nil {
+		s.cleanupFiles()
 		return fmt.Errorf("failed to start nbdkit server: %w", err)
 	}
 
-	pidFileTimeout := time.After(10 * time.Second)
-	tick := time.Tick(100 * time.Millisecond)
+	s.waitDone = make(chan struct{})
+	go func() {
+		s.waitErr = s.cmd.Wait()
+		close(s.waitDone)
+	}()
+
+	if _, err := os.Stat(s.pidFile); err == nil {
+		return nil
+	}
+
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
 
 	for {
 		select {
-		case <-pidFileTimeout:
-			s.cmd.Process.Kill()
-			s.cmd.Wait()
+		case <-ctx.Done():
+			_ = s.Stop()
+			return ctx.Err()
+		case <-s.waitDone:
+			if _, err := os.Stat(s.pidFile); err == nil {
+				return nil
+			}
+			s.cleanupFiles()
+			if s.waitErr != nil {
+				return fmt.Errorf("nbdkit exited before creating pidfile %s: %w", s.pidFile, s.waitErr)
+			}
+			return fmt.Errorf("nbdkit exited before creating pidfile %s", s.pidFile)
+		case <-timer.C:
+			_ = s.Stop()
 			return fmt.Errorf("timeout waiting for pidfile to appear: %s", s.pidFile)
-		case <-tick:
+		case <-ticker.C:
 			if _, err := os.Stat(s.pidFile); err == nil {
 				return nil
 			}
@@ -65,7 +116,7 @@ func (s *NbdkitServer) Start() error {
 }
 
 func (s *NbdkitServer) Interrupt() error {
-	if s.cmd.Process == nil {
+	if s.cmd == nil || s.cmd.Process == nil {
 		return nil
 	}
 	if err := s.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
@@ -75,18 +126,41 @@ func (s *NbdkitServer) Interrupt() error {
 }
 
 func (s *NbdkitServer) Stop() error {
-	if err := s.Interrupt(); err != nil {
-		return err
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return nil
 	}
-	if s.cmd.Process != nil && s.cmd.ProcessState == nil {
-		var exitError *exec.ExitError
-		if err := s.cmd.Wait(); err != nil && !errors.As(err, &exitError) {
-			return err
+	s.stopped = true
+
+	var waitErr error
+	if s.cmd != nil && s.cmd.Process != nil {
+		if err := s.cmd.Process.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			if killErr := s.Interrupt(); killErr != nil {
+				s.cleanupFiles()
+				return killErr
+			}
+		}
+		if s.waitDone != nil {
+			select {
+			case <-s.waitDone:
+			case <-time.After(gracefulStopTimeout):
+				if err := s.Interrupt(); err != nil {
+					s.cleanupFiles()
+					return err
+				}
+				<-s.waitDone
+			}
+			waitErr = s.waitErr
 		}
 	}
 
-	os.Remove(s.socket)
-	os.Remove(s.pidFile)
+	s.cleanupFiles()
+
+	var exitError *exec.ExitError
+	if waitErr != nil && !errors.As(waitErr, &exitError) {
+		return waitErr
+	}
 	return nil
 }
 

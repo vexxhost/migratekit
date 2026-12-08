@@ -131,6 +131,9 @@ func (s *NbdkitServers) Start(ctx context.Context) error {
 	}
 
 	for _, disk := range vmware.DisksInBootOrder(snapshot.Config.Hardware.Device, snapshot.Config.BootOptions) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		backing, ok := disk.Backing.(types.BaseVirtualDeviceFileBackingInfo)
 		if !ok {
 			return fmt.Errorf("disk %d has unsupported backing type %T", disk.Key, disk.Backing)
@@ -152,7 +155,7 @@ func (s *NbdkitServers) Start(ctx context.Context) error {
 			return err
 		}
 
-		if err := server.Start(); err != nil {
+		if err := server.Start(ctx); err != nil {
 			return err
 		}
 
@@ -235,10 +238,11 @@ func (s *NbdkitServers) MigrationCycle(ctx context.Context, runV2V bool) (err er
 	}
 	// Closing the source connection releases a synchronous incremental read.
 	// Volumes and snapshots are cleaned up by the owning goroutine afterward.
+	runningServers := append([]*NbdkitServer(nil), s.Servers...)
 	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(done)
-		for _, server := range s.Servers {
+		for _, server := range runningServers {
 			if err := server.Nbdkit.Interrupt(); err != nil {
 				log.WithError(err).Error("Failed to interrupt source reader")
 			}
@@ -314,6 +318,12 @@ func (s *NbdkitServers) migrationCycleWithV2V(ctx context.Context) (err error) {
 		if err != nil {
 			return err
 		}
+	}
+
+	// Conversion operates only on the destination block devices; release the
+	// source nbdkit sessions and VMware snapshot before running virt-v2v.
+	if err := s.Stop(ctx); err != nil {
+		return err
 	}
 
 	return s.RunVirtV2VInPlace(ctx, targets)

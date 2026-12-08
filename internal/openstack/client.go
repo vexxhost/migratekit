@@ -183,7 +183,7 @@ func (c *ClientSet) GetVolumeListForDiskOld(ctx context.Context, vm *object.Virt
 }
 
 func (c *ClientSet) EnsurePortsForVirtualMachine(ctx context.Context, vm *object.VirtualMachine, networkMappings *cmd.NetworkMappingFlag) ([]servers.Network, error) {
-	devices, err := vm.Device(context.Background())
+	devices, err := vm.Device(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +271,7 @@ func (c *ClientSet) CreateResourcesForVirtualMachine(ctx context.Context, vm *ob
 		return err
 	}
 
-	devices, err := vm.Device(context.Background())
+	devices, err := vm.Device(ctx)
 	if err != nil {
 		return err
 	}
