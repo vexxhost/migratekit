@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/vexxhost/migratekit/cmd"
+	"github.com/vmware/govmomi/vim25/types"
 )
 
 func TestGuestNetworkValidation(t *testing.T) {
@@ -15,7 +17,7 @@ func TestGuestNetworkValidation(t *testing.T) {
 		"00:11:22:33:44:55:ip:192.0.2.10,192.0.2.1,24,192.0.2.53,2001:db8::53",
 		"00:11:22:33:44:55:ip:2001:db8::10,2001:db8::1,64,2001:db8::53",
 	} {
-		if err := validateGuestNetworkOptions([]string{value}, true, "cutover"); err != nil {
+		if err := validateGuestNetworkOptions([]string{value}, true, "cutover", nil); err != nil {
 			t.Errorf("valid input rejected: %s: %v", value, err)
 		}
 	}
@@ -28,15 +30,47 @@ func TestGuestNetworkValidation(t *testing.T) {
 		"00:11:22:33:44:55:ip:192.0.2.999",
 		"00:11:22:33:44:55:ip:192.0.2.10,invalid,24",
 		"00:11:22:33:44:55:ip:192.0.2.10,2001:db8::1,24",
+		"00:11:22:33:44:55:ip:192.0.2.10,,0",
 		"00:11:22:33:44:55:ip:192.0.2.10,,33",
 		"00:11:22:33:44:55:ip:2001:db8::10,,129",
 		"00:11:22:33:44:55:ip:192.0.2.10,,-1",
 		"00:11:22:33:44:55:ip:192.0.2.10,,wrong",
 		"00:11:22:33:44:55:ip:192.0.2.10,,24,invalid",
 	} {
-		if err := validateGuestNetworkOptions([]string{value}, true, "cutover"); err == nil {
+		if err := validateGuestNetworkOptions([]string{value}, true, "cutover", nil); err == nil {
 			t.Errorf("invalid input accepted: %s", value)
 		}
+	}
+	if err := validateGuestNetworkOptions([]string{
+		"00:11:22:33:44:55:ip:192.0.2.10,,24",
+		"00:11:22:33:44:55:ip:192.0.2.11,,24",
+	}, true, "cutover", nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("expected duplicate MAC rejection, got %v", err)
+	}
+	if err := validateGuestNetworkOptions([]string{
+		"aa:bb:cc:dd:ee:ff:ip:192.0.2.10,,24",
+		"AA:BB:CC:DD:EE:FF:ip:192.0.2.11,,24",
+	}, true, "cutover", nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("expected case-insensitive duplicate MAC rejection, got %v", err)
+	}
+	mappings := map[string]cmd.NetworkMapping{"00:11:22:33:44:55": {}}
+	if err := validateGuestNetworkOptions([]string{"00:11:22:33:44:55:ip:192.0.2.10,,24"}, true, "cutover", mappings); err != nil {
+		t.Fatalf("mapped MAC rejected: %v", err)
+	}
+	if err := validateGuestNetworkOptions([]string{"00:11:22:33:44:66:ip:192.0.2.10,,24"}, true, "cutover", mappings); err == nil || !strings.Contains(err.Error(), "--network-mapping") {
+		t.Fatalf("unmapped MAC accepted: %v", err)
+	}
+}
+
+func TestValidateGuestNetworkMACsOnVM(t *testing.T) {
+	devices := []types.BaseVirtualDevice{
+		&types.VirtualVmxnet3{VirtualEthernetCard: types.VirtualEthernetCard{MacAddress: "00:11:22:33:44:55"}},
+	}
+	if err := validateGuestNetworkMACsOnVM([]string{"00:11:22:33:44:55:ip:192.0.2.10,,24"}, devices); err != nil {
+		t.Fatalf("matching VM NIC rejected: %v", err)
+	}
+	if err := validateGuestNetworkMACsOnVM([]string{"AA:BB:CC:DD:EE:FF:ip:192.0.2.10,,24"}, devices); err == nil || !strings.Contains(err.Error(), "source VM") {
+		t.Fatalf("unknown VM NIC accepted: %v", err)
 	}
 }
 

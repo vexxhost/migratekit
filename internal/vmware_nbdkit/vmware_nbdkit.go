@@ -131,7 +131,10 @@ func (s *NbdkitServers) Start(ctx context.Context) error {
 	}
 
 	for _, disk := range vmware.DisksInBootOrder(snapshot.Config.Hardware.Device, snapshot.Config.BootOptions) {
-		backing := disk.Backing.(types.BaseVirtualDeviceFileBackingInfo)
+		backing, ok := disk.Backing.(types.BaseVirtualDeviceFileBackingInfo)
+		if !ok {
+			return fmt.Errorf("disk %d has unsupported backing type %T", disk.Key, disk.Backing)
+		}
 		info := backing.GetVirtualDeviceFileBackingInfo()
 
 		password, _ := s.VddkConfig.Endpoint.User.Password()

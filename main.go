@@ -99,7 +99,7 @@ var rootCmd = &cobra.Command{
 		if keyErr != nil {
 			return keyErr
 		}
-		if err := validateGuestNetworkOptions(guestNetworkConfigs, enablev2v, cmd.Name()); err != nil {
+		if err := validateGuestNetworkOptions(guestNetworkConfigs, enablev2v, cmd.Name(), networkMapping.Mappings); err != nil {
 			return err
 		}
 		if debug {
@@ -177,6 +177,9 @@ var rootCmd = &cobra.Command{
 		}
 
 		if err := vmware.ValidateSnapshotDisks(o.Config.Hardware.Device); err != nil {
+			return err
+		}
+		if err := validateGuestNetworkMACsOnVM(guestNetworkConfigs, o.Config.Hardware.Device); err != nil {
 			return err
 		}
 
@@ -481,25 +484,36 @@ func validateLUKSKeyOptions(values []string, runV2V bool, command string) ([]str
 	return vmware_nbdkit.LUKSKeyFileArgs(values)
 }
 
-func validateGuestNetworkOptions(configs []string, runV2V bool, command string) error {
+func validateGuestNetworkOptions(configs []string, runV2V bool, command string, mappings map[string]cmd.NetworkMapping) error {
 	if len(configs) > 0 && (command != "cutover" || !runV2V) {
 		return fmt.Errorf("--guest-network-config requires cutover with --run-v2v=true")
 	}
+	seenMACs := make(map[string]struct{}, len(configs))
 	for _, config := range configs {
 		mac, addresses, found := strings.Cut(config, ":ip:")
 		hardware, err := net.ParseMAC(mac)
 		if !found || err != nil || len(hardware) != 6 || !strings.EqualFold(mac, hardware.String()) {
-			return fmt.Errorf("invalid --guest-network-config: expected MAC:ip:ADDRESS,GATEWAY,PREFIX[,DNS...]")
+			return fmt.Errorf("invalid --guest-network-config %q: expected MAC:ip:ADDRESS,GATEWAY,PREFIX[,DNS...]", config)
+		}
+		normalizedMAC := hardware.String()
+		if _, dup := seenMACs[normalizedMAC]; dup {
+			return fmt.Errorf("duplicate --guest-network-config entry for MAC %s", normalizedMAC)
+		}
+		seenMACs[normalizedMAC] = struct{}{}
+		if len(mappings) > 0 {
+			if _, ok := mappings[normalizedMAC]; !ok {
+				return fmt.Errorf("--guest-network-config MAC %s does not match any --network-mapping", normalizedMAC)
+			}
 		}
 		fields := strings.Split(addresses, ",")
 		ip := net.ParseIP(fields[0])
 		if ip == nil {
-			return fmt.Errorf("invalid --guest-network-config IP address")
+			return fmt.Errorf("invalid --guest-network-config IP address in %q", config)
 		}
 		if len(fields) > 1 && fields[1] != "" {
 			gateway := net.ParseIP(fields[1])
 			if gateway == nil || (gateway.To4() == nil) != (ip.To4() == nil) {
-				return fmt.Errorf("invalid --guest-network-config gateway")
+				return fmt.Errorf("invalid --guest-network-config gateway in %q", config)
 			}
 		}
 		if len(fields) > 2 && fields[2] != "" {
@@ -508,16 +522,39 @@ func validateGuestNetworkOptions(configs []string, runV2V bool, command string) 
 			if ip.To4() != nil {
 				max = 32
 			}
-			if err != nil || prefix < 0 || prefix > max {
-				return fmt.Errorf("invalid --guest-network-config prefix length")
+			if err != nil || prefix < 1 || prefix > max {
+				return fmt.Errorf("invalid --guest-network-config prefix length in %q", config)
 			}
 		}
 		if len(fields) > 3 {
 			for _, dns := range fields[3:] {
 				if net.ParseIP(dns) == nil {
-					return fmt.Errorf("invalid --guest-network-config DNS address")
+					return fmt.Errorf("invalid --guest-network-config DNS address in %q", config)
 				}
 			}
+		}
+	}
+	return nil
+}
+
+func validateGuestNetworkMACsOnVM(configs []string, devices []types.BaseVirtualDevice) error {
+	if len(configs) == 0 {
+		return nil
+	}
+	vmMACs := make(map[string]struct{})
+	for _, device := range devices {
+		if nic, ok := device.(types.BaseVirtualEthernetCard); ok {
+			mac := strings.ToLower(nic.GetVirtualEthernetCard().MacAddress)
+			if mac != "" {
+				vmMACs[mac] = struct{}{}
+			}
+		}
+	}
+	for _, config := range configs {
+		mac, _, _ := strings.Cut(config, ":ip:")
+		normalized := strings.ToLower(mac)
+		if _, ok := vmMACs[normalized]; !ok {
+			return fmt.Errorf("--guest-network-config MAC %s does not match any NIC on the source VM", normalized)
 		}
 	}
 	return nil

@@ -28,12 +28,18 @@ func ValidateSnapshotDisks(devices []types.BaseVirtualDevice) error {
 		case *types.VirtualDiskSeSparseBackingInfo:
 			mode = backing.DiskMode
 		case *types.VirtualDiskRawDiskMappingVer1BackingInfo:
+			if backing.CompatibilityMode == string(types.VirtualDiskCompatibilityModePhysicalMode) {
+				return fmt.Errorf("disk %d uses physical-compatibility RDM (%s) and is excluded from snapshots; physical RDMs are not supported for migration: prepare a snapshot-capable copy before retrying", disk.Key, backing.CompatibilityMode)
+			}
 			mode = backing.DiskMode
 		case *types.VirtualDiskLocalPMemBackingInfo:
 			mode = backing.DiskMode
 		}
 		if strings.HasPrefix(mode, "independent_") {
 			return fmt.Errorf("disk %d uses %s mode and is excluded from snapshots; independent disks are not supported for migration: prepare a snapshot-capable copy before retrying", disk.Key, mode)
+		}
+		if _, ok := disk.Backing.(types.BaseVirtualDeviceFileBackingInfo); !ok {
+			return fmt.Errorf("disk %d has unsupported backing type %T without a VMDK file path", disk.Key, disk.Backing)
 		}
 	}
 	return nil
