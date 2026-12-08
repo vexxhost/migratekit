@@ -10,24 +10,24 @@ import (
 // The agent can be requested after replication has already created the disk.
 // Nova reads this property when creating the destination server, so update it
 // before attachment and cutover rather than only during volume creation.
-func (t *OpenStack) ensureGuestAgentMetadata(ctx context.Context, volumeID string) error {
+func (t *OpenStack) ensureGuestAgentMetadata(ctx context.Context, volume *volumes.Volume) error {
 	enabled, _ := ctx.Value("enableQemuGuestAgent").(bool)
 	if !enabled {
 		return nil
-	}
-	volume, err := volumes.Get(ctx, t.ClientSet.BlockStorage, volumeID).Extract()
-	if err != nil {
-		return fmt.Errorf("reading volume guest agent image metadata: %w", err)
 	}
 	if volume.VolumeImageMetadata["hw_qemu_guest_agent"] == "yes" {
 		return nil
 	}
 	// Cinder merges these image properties; do not replace unrelated settings.
-	err = volumes.SetImageMetadata(ctx, t.ClientSet.BlockStorage, volumeID, volumes.ImageMetadataOpts{
+	err := volumes.SetImageMetadata(ctx, t.ClientSet.BlockStorage, volume.ID, volumes.ImageMetadataOpts{
 		Metadata: map[string]string{"hw_qemu_guest_agent": "yes"},
 	}).ExtractErr()
 	if err != nil {
 		return fmt.Errorf("enabling volume guest agent image metadata: %w", err)
 	}
+	if volume.VolumeImageMetadata == nil {
+		volume.VolumeImageMetadata = map[string]string{}
+	}
+	volume.VolumeImageMetadata["hw_qemu_guest_agent"] = "yes"
 	return nil
 }

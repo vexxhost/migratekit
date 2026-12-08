@@ -29,6 +29,7 @@ type OpenStack struct {
 	ClientSet           *openstack.ClientSet
 	attachmentRequested bool
 	instanceUUID        string
+	volumeID            string
 }
 
 type VolumeCreateOpts struct {
@@ -43,11 +44,27 @@ func NewOpenStack(ctx context.Context, vm *object.VirtualMachine, disk *types.Vi
 		return nil, err
 	}
 
+	return NewOpenStackWithClientSet(clientSet, vm, disk), nil
+}
+
+func NewOpenStackWithClientSet(clientSet *openstack.ClientSet, vm *object.VirtualMachine, disk *types.VirtualDisk) *OpenStack {
 	return &OpenStack{
 		VirtualMachine: vm,
 		Disk:           disk,
 		ClientSet:      clientSet,
-	}, nil
+	}
+}
+
+func (t *OpenStack) VolumeID(ctx context.Context) (string, error) {
+	if t.volumeID != "" {
+		return t.volumeID, nil
+	}
+	volume, err := t.ClientSet.GetVolumeForDisk(ctx, t.VirtualMachine, t.Disk)
+	if err != nil {
+		return "", err
+	}
+	t.volumeID = volume.ID
+	return t.volumeID, nil
 }
 
 func (t *OpenStack) GetDisk() *types.VirtualDisk {
@@ -167,11 +184,19 @@ func (t *OpenStack) Connect(ctx context.Context) error {
 				}
 			}
 
-			err = volumes.SetImageMetadata(ctx, t.ClientSet.BlockStorage, volume.ID, volumes.ImageMetadataOpts{
-				Metadata: volumeImageMetadata,
-			}).ExtractErr()
-			if err != nil {
-				return err
+			if len(volumeImageMetadata) > 0 {
+				err = volumes.SetImageMetadata(ctx, t.ClientSet.BlockStorage, volume.ID, volumes.ImageMetadataOpts{
+					Metadata: volumeImageMetadata,
+				}).ExtractErr()
+				if err != nil {
+					return err
+				}
+				if volume.VolumeImageMetadata == nil {
+					volume.VolumeImageMetadata = make(map[string]string, len(volumeImageMetadata))
+				}
+				for k, v := range volumeImageMetadata {
+					volume.VolumeImageMetadata[k] = v
+				}
 			}
 		}
 	} else if err != nil {
@@ -180,7 +205,9 @@ func (t *OpenStack) Connect(ctx context.Context) error {
 		return err
 	}
 
-	if err := t.ensureGuestAgentMetadata(ctx, volume.ID); err != nil {
+	t.volumeID = volume.ID
+
+	if err := t.ensureGuestAgentMetadata(ctx, volume); err != nil {
 		return err
 	}
 
@@ -194,7 +221,7 @@ func (t *OpenStack) Connect(ctx context.Context) error {
 		"volume_id": volume.ID,
 	}).Info("Attaching volume")
 
-	path, err := t.GetPath(ctx)
+	path, err := findDevice(volume.ID)
 	if err != nil {
 		return err
 	}
@@ -364,12 +391,12 @@ func (t *OpenStack) createVolume(ctx context.Context, opts *VolumeCreateOpts, me
 }
 
 func (t *OpenStack) GetPath(ctx context.Context) (string, error) {
-	volume, err := t.ClientSet.GetVolumeForDisk(ctx, t.VirtualMachine, t.Disk)
+	volumeID, err := t.VolumeID(ctx)
 	if err != nil {
 		return "", err
 	}
 
-	devicePath, err := findDevice(volume.ID)
+	devicePath, err := findDevice(volumeID)
 	if err != nil {
 		return "", err
 	}

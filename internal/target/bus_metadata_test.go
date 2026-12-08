@@ -36,10 +36,6 @@ func TestConnectUpdatesBusOnPreviouslyReplicatedVolume(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/volumes/detail":
 					lists++
-					if lists > 1 {
-						http.Error(w, "stop before local attachment", http.StatusServiceUnavailable)
-						return
-					}
 					json.NewEncoder(w).Encode(map[string]any{"volumes": []any{map[string]string{"id": id}}})
 				case r.Method == http.MethodGet && r.URL.Path == "/volumes/"+id:
 					json.NewEncoder(w).Encode(map[string]any{"volume": map[string]any{"id": id, "metadata": map[string]string{"hw_disk_bus": "scsi"}, "volume_image_metadata": tc.existing}})
@@ -66,6 +62,8 @@ func TestConnectUpdatesBusOnPreviouslyReplicatedVolume(t *testing.T) {
 						t.Errorf("unexpected action body: %+v", body)
 						w.WriteHeader(http.StatusBadRequest)
 					}
+				case r.Method == http.MethodPost && r.URL.Path == "/servers/runner-1/os-volume_attachments":
+					http.Error(w, "stop before local attachment", http.StatusServiceUnavailable)
 				default:
 					t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
 					http.Error(w, "unexpected request", http.StatusInternalServerError)
@@ -74,15 +72,20 @@ func TestConnectUpdatesBusOnPreviouslyReplicatedVolume(t *testing.T) {
 			defer api.Close()
 			vm := object.NewVirtualMachine(nil, types.ManagedObjectReference{Type: "VirtualMachine", Value: "vm-test"})
 			vm.InventoryPath = "/dc/vm/test-guest"
+			service := &gophercloud.ServiceClient{ProviderClient: &gophercloud.ProviderClient{HTTPClient: *api.Client()}, Endpoint: api.URL + "/"}
 			destination := &OpenStack{
 				VirtualMachine: vm,
 				Disk:           &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: 2000}},
-				ClientSet:      &openstack.ClientSet{BlockStorage: &gophercloud.ServiceClient{ProviderClient: &gophercloud.ProviderClient{HTTPClient: *api.Client()}, Endpoint: api.URL + "/"}},
+				ClientSet:      &openstack.ClientSet{BlockStorage: service, Compute: service},
+				instanceUUID:   "runner-1",
 			}
 			ctx := context.WithValue(context.Background(), "vzUnsafeVolumeByName", false)
 			ctx = context.WithValue(ctx, "volumeCreateOpts", &VolumeCreateOpts{BusType: tc.bus})
 			if err := destination.Connect(ctx); err == nil {
 				t.Fatal("test should stop before local attachment")
+			}
+			if lists != 1 {
+				t.Fatalf("volume list lookups=%d; want 1", lists)
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("bus image metadata=%v; want %v", got, tc.want)

@@ -12,6 +12,7 @@ import (
 	log "github.com/sirupsen/logrus"
 	"github.com/vexxhost/migratekit/internal/nbdcopy"
 	"github.com/vexxhost/migratekit/internal/nbdkit"
+	"github.com/vexxhost/migratekit/internal/openstack"
 	"github.com/vexxhost/migratekit/internal/progress"
 	"github.com/vexxhost/migratekit/internal/target"
 	"github.com/vexxhost/migratekit/internal/vmware"
@@ -35,6 +36,7 @@ type VddkConfig struct {
 type NbdkitServers struct {
 	VddkConfig     *VddkConfig
 	VirtualMachine *object.VirtualMachine
+	ClientSet      *openstack.ClientSet
 	SnapshotRef    types.ManagedObjectReference
 	Servers        []*NbdkitServer
 }
@@ -208,6 +210,17 @@ func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(detached, 2*time.Minute)
 }
 
+func (s *NbdkitServers) openStackClientSet(ctx context.Context) (*openstack.ClientSet, error) {
+	if s.ClientSet == nil {
+		clients, err := openstack.NewClientSet(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.ClientSet = clients
+	}
+	return s.ClientSet, nil
+}
+
 func (s *NbdkitServers) MigrationCycle(ctx context.Context, runV2V bool) (err error) {
 	defer func() {
 		cleanup, cancel := cleanupContext(ctx)
@@ -236,11 +249,12 @@ func (s *NbdkitServers) MigrationCycle(ctx context.Context, runV2V bool) (err er
 	if runV2V {
 		return s.migrationCycleWithV2V(ctx)
 	}
+	clients, err := s.openStackClientSet(ctx)
+	if err != nil {
+		return err
+	}
 	for _, server := range s.Servers {
-		t, err := target.NewOpenStack(ctx, s.VirtualMachine, server.Disk)
-		if err != nil {
-			return err
-		}
+		t := target.NewOpenStackWithClientSet(clients, s.VirtualMachine, server.Disk)
 		if err := server.SyncToTarget(ctx, t); err != nil {
 			return err
 		}
@@ -273,11 +287,13 @@ func (s *NbdkitServers) migrationCycleWithV2V(ctx context.Context) (err error) {
 		err = errors.Join(err, disconnectMigrationTargets(ctx, targets))
 	}()
 
+	clients, err := s.openStackClientSet(ctx)
+	if err != nil {
+		return err
+	}
+
 	for _, server := range s.Servers {
-		t, err := target.NewOpenStack(ctx, s.VirtualMachine, server.Disk)
-		if err != nil {
-			return err
-		}
+		t := target.NewOpenStackWithClientSet(clients, s.VirtualMachine, server.Disk)
 
 		mt := &migrationTarget{
 			Server: server,

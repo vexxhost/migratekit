@@ -296,6 +296,7 @@ var cutoverCmd = &cobra.Command{
 		log.Info("Starting migration cycle")
 
 		servers := vmware_nbdkit.NewNbdkitServers(vddkConfig, vm)
+		servers.ClientSet = clients
 		err = servers.MigrationCycle(ctx, false)
 		if err != nil {
 			return err
@@ -325,6 +326,7 @@ var cutoverCmd = &cobra.Command{
 		}
 
 		servers = vmware_nbdkit.NewNbdkitServers(vddkConfig, vm)
+		servers.ClientSet = clients
 		err = servers.MigrationCycle(ctx, enablev2v)
 		if err != nil {
 			return err
