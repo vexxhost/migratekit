@@ -71,9 +71,16 @@ func NewClientSet(ctx context.Context) (*ClientSet, error) {
 		config.InsecureSkipVerify = true
 	}
 
-	provider.HTTPClient.Transport = &http.Transport{
-		TLSClientConfig: config,
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+		}
 	}
+	transport.TLSClientConfig = config
+	provider.HTTPClient.Transport = transport
 
 	err = openstack.Authenticate(ctx, provider, opts)
 	if err != nil {
@@ -176,7 +183,7 @@ func (c *ClientSet) GetVolumeListForDiskOld(ctx context.Context, vm *object.Virt
 }
 
 func (c *ClientSet) EnsurePortsForVirtualMachine(ctx context.Context, vm *object.VirtualMachine, networkMappings *cmd.NetworkMappingFlag) ([]servers.Network, error) {
-	devices, err := vm.Device(context.Background())
+	devices, err := vm.Device(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +271,7 @@ func (c *ClientSet) CreateResourcesForVirtualMachine(ctx context.Context, vm *ob
 		return err
 	}
 
-	devices, err := vm.Device(context.Background())
+	devices, err := vm.Device(ctx)
 	if err != nil {
 		return err
 	}

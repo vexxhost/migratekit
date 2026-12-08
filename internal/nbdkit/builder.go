@@ -103,5 +103,6 @@ func (b *NbdkitBuilder) Build() (*NbdkitServer, error) {
 		cmd:     cmd,
 		socket:  socket,
 		pidFile: pidFile,
+		tmpDir:  tmp,
 	}, nil
 }

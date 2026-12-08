@@ -37,11 +37,11 @@ func (s *NbdkitServers) windowsDiskFirstboot(ctx context.Context, targets []*mig
 		if !ok {
 			return "", fmt.Errorf("Windows disk setup requires OpenStack volume identities")
 		}
-		volume, err := destination.ClientSet.GetVolumeForDisk(ctx, destination.VirtualMachine, destination.Disk)
+		volumeID, err := destination.VolumeID(ctx)
 		if err != nil {
 			return "", err
 		}
-		ids = append(ids, volume.ID)
+		ids = append(ids, volumeID)
 	}
 	return windowsOnlineDisksCommand(ids), nil
 }

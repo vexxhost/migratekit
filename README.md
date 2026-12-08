@@ -415,6 +415,22 @@ Multiple matching snapshots require manual review and cleanup. Review target
 volume attachments separately before retrying. Interactive invocations retain
 the confirmation prompt when the option is omitted.
 
+### Concurrent migrations and stale source leases
+
+Each invocation claims an exclusive source-VM lease before inspecting migration
+snapshots or creating destination resources. The claim uses the VM configuration
+version as a conditional update, so a competing invocation cannot overwrite a
+lease read from an older configuration. The lease remains held through the whole
+command and is released after normal completion, errors and handled interrupts.
+The VMware account needs `VirtualMachine.Config.AdvancedConfig` for this update.
+
+A process kill or machine failure can leave a lease behind. Stop the previous
+migration and verify that its workers have stopped before using the explicit
+`--recover-source-lock` option. Review any existing migration snapshot and volume
+attachments as well. Snapshot recovery and attachment cleanup are separate from
+the lease; this option does not automatically remove either resource. Never use
+recovery to replace a lease held by an active migration.
+
 ### Static addresses inside Windows guests
 
 `--network-mapping` creates OpenStack ports; assigning an IP to a port does not
@@ -505,19 +521,3 @@ any of the commands that you need to run for development.
 If you need help with using Migratekit, you can either open an issue to get
 help from the community or you can contact [VEXXHOST](https://vexxhost.com/contact-us/)
 for professional support with VMware migration or OpenStack.
-
-### Concurrent migrations and stale source leases
-
-Each invocation claims an exclusive source-VM lease before inspecting migration
-snapshots or creating destination resources. The claim uses the VM configuration
-version as a conditional update, so a competing invocation cannot overwrite a
-lease read from an older configuration. The lease remains held through the whole
-command and is released after normal completion, errors and handled interrupts.
-The VMware account needs `VirtualMachine.Config.AdvancedConfig` for this update.
-
-A process kill or machine failure can leave a lease behind. Stop the previous
-migration and verify that its workers have stopped before using the explicit
-`--recover-source-lock` option. Review any existing migration snapshot and volume
-attachments as well. Snapshot recovery and attachment cleanup are separate from
-the lease; this option does not automatically remove either resource. Never use
-recovery to replace a lease held by an active migration.

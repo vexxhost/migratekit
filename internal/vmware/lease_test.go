@@ -3,6 +3,7 @@ package vmware
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -149,5 +150,49 @@ func TestPollingSoapFaultPreservesPendingLease(t *testing.T) {
 	_, owner, err := migrationLeaseState(ctx, vm)
 	if err != nil || owner != "" {
 		t.Fatalf("collector SOAP fault leaked lease marker: owner=%q err=%v", owner, err)
+	}
+}
+
+type concurrentReleaseRequest struct {
+	soap.RoundTripper
+	failuresRemaining atomic.Int32
+}
+
+func (r *concurrentReleaseRequest) RoundTrip(ctx context.Context, req, res soap.HasFault) error {
+	if body, ok := req.(*methods.ReconfigVM_TaskBody); ok {
+		for _, opt := range body.Req.Spec.ExtraConfig {
+			item := opt.GetOptionValue()
+			if item.Key == migrationLeaseKey && item.Value == "" && r.failuresRemaining.Add(-1) >= 0 {
+				return soap.WrapSoapFault(&soap.Fault{
+					String: "concurrent access",
+					Detail: struct {
+						Fault types.AnyType `xml:",any,typeattr"`
+					}{Fault: &types.ConcurrentAccess{}},
+				})
+			}
+		}
+	}
+	return r.RoundTripper.RoundTrip(ctx, req, res)
+}
+
+func TestLeaseReleaseRetriesOnConcurrentAccessAndIncludesOwnerMetadata(t *testing.T) {
+	client, vm := leaseFixture(t)
+	ctx := context.Background()
+	lease, err := AcquireMigrationLease(ctx, vm, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(lease.owner, ";host=") || !strings.Contains(lease.owner, ";at=") {
+		t.Fatalf("lease owner missing diagnostic metadata: %q", lease.owner)
+	}
+	wrapper := &concurrentReleaseRequest{RoundTripper: client.Client.RoundTripper}
+	wrapper.failuresRemaining.Store(2)
+	client.Client.RoundTripper = wrapper
+	if err := lease.Release(ctx); err != nil {
+		t.Fatalf("release did not recover from ConcurrentAccess: %v", err)
+	}
+	_, owner, err := migrationLeaseState(ctx, vm)
+	if err != nil || owner != "" {
+		t.Fatalf("lease marker still set after retried release: owner=%q err=%v", owner, err)
 	}
 }

@@ -51,10 +51,7 @@ func TestExistingVolumeReceivesRequestedOSType(t *testing.T) {
 				w.Header().Set("Content-Type", "application/json")
 				switch {
 				case r.Method == "GET" && r.URL.Path == "/volumes/detail":
-					if lists.Add(1) > 1 {
-						http.Error(w, "stop before attachment", 503)
-						return
-					}
+					lists.Add(1)
 					json.NewEncoder(w).Encode(map[string]any{"volumes": []any{map[string]string{"id": id}}})
 				case r.Method == "GET" && r.URL.Path == "/volumes/"+id:
 					json.NewEncoder(w).Encode(map[string]any{"volume": map[string]any{"id": id, "metadata": map[string]string{}, "volume_image_metadata": map[string]string{"os_type": "linux", "hw_disk_bus": "virtio"}}})
@@ -69,19 +66,25 @@ func TestExistingVolumeReceivesRequestedOSType(t *testing.T) {
 						corrected.Store(true)
 					}
 					json.NewEncoder(w).Encode(map[string]any{"metadata": body["os-set_image_metadata"].Metadata})
+				case r.Method == "POST" && r.URL.Path == "/servers/runner-1/os-volume_attachments":
+					http.Error(w, "stop before attachment", 503)
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 					w.WriteHeader(500)
 				}
 			}))
 			defer api.Close()
-			destination := &OpenStack{VirtualMachine: vm, Disk: &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: 2000}}, ClientSet: &openstack.ClientSet{BlockStorage: &gophercloud.ServiceClient{ProviderClient: &gophercloud.ProviderClient{HTTPClient: *api.Client()}, Endpoint: api.URL + "/"}}}
+			service := &gophercloud.ServiceClient{ProviderClient: &gophercloud.ProviderClient{HTTPClient: *api.Client()}, Endpoint: api.URL + "/"}
+			destination := &OpenStack{VirtualMachine: vm, Disk: &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: 2000}}, ClientSet: &openstack.ClientSet{BlockStorage: service, Compute: service}, instanceUUID: "runner-1"}
 			ctx := context.WithValue(context.Background(), "vzUnsafeVolumeByName", false)
 			ctx = context.WithValue(ctx, "volumeCreateOpts", &VolumeCreateOpts{BusType: "virtio"})
 			ctx = context.WithValue(ctx, "osType", option)
 			ctx = context.WithValue(ctx, "enableQemuGuestAgent", false)
 			if err := destination.Connect(ctx); err == nil {
 				t.Fatal("test should stop before actual attachment")
+			}
+			if lists.Load() != 1 {
+				t.Fatalf("volume list lookups=%d; want 1", lists.Load())
 			}
 			if corrected.Load() != (option != "") {
 				t.Fatalf("existing Windows volume keeps os_type=linux with --os-type=%s", option)

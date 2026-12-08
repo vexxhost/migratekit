@@ -12,6 +12,7 @@ import (
 	log "github.com/sirupsen/logrus"
 	"github.com/vexxhost/migratekit/internal/nbdcopy"
 	"github.com/vexxhost/migratekit/internal/nbdkit"
+	"github.com/vexxhost/migratekit/internal/openstack"
 	"github.com/vexxhost/migratekit/internal/progress"
 	"github.com/vexxhost/migratekit/internal/target"
 	"github.com/vexxhost/migratekit/internal/vmware"
@@ -35,6 +36,7 @@ type VddkConfig struct {
 type NbdkitServers struct {
 	VddkConfig     *VddkConfig
 	VirtualMachine *object.VirtualMachine
+	ClientSet      *openstack.ClientSet
 	SnapshotRef    types.ManagedObjectReference
 	Servers        []*NbdkitServer
 }
@@ -129,7 +131,13 @@ func (s *NbdkitServers) Start(ctx context.Context) error {
 	}
 
 	for _, disk := range vmware.DisksInBootOrder(snapshot.Config.Hardware.Device, snapshot.Config.BootOptions) {
-		backing := disk.Backing.(types.BaseVirtualDeviceFileBackingInfo)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		backing, ok := disk.Backing.(types.BaseVirtualDeviceFileBackingInfo)
+		if !ok {
+			return fmt.Errorf("disk %d has unsupported backing type %T", disk.Key, disk.Backing)
+		}
 		info := backing.GetVirtualDeviceFileBackingInfo()
 
 		password, _ := s.VddkConfig.Endpoint.User.Password()
@@ -147,7 +155,7 @@ func (s *NbdkitServers) Start(ctx context.Context) error {
 			return err
 		}
 
-		if err := server.Start(); err != nil {
+		if err := server.Start(ctx); err != nil {
 			return err
 		}
 
@@ -208,6 +216,17 @@ func cleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(detached, 2*time.Minute)
 }
 
+func (s *NbdkitServers) openStackClientSet(ctx context.Context) (*openstack.ClientSet, error) {
+	if s.ClientSet == nil {
+		clients, err := openstack.NewClientSet(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.ClientSet = clients
+	}
+	return s.ClientSet, nil
+}
+
 func (s *NbdkitServers) MigrationCycle(ctx context.Context, runV2V bool) (err error) {
 	defer func() {
 		cleanup, cancel := cleanupContext(ctx)
@@ -219,10 +238,11 @@ func (s *NbdkitServers) MigrationCycle(ctx context.Context, runV2V bool) (err er
 	}
 	// Closing the source connection releases a synchronous incremental read.
 	// Volumes and snapshots are cleaned up by the owning goroutine afterward.
+	runningServers := append([]*NbdkitServer(nil), s.Servers...)
 	done := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(done)
-		for _, server := range s.Servers {
+		for _, server := range runningServers {
 			if err := server.Nbdkit.Interrupt(); err != nil {
 				log.WithError(err).Error("Failed to interrupt source reader")
 			}
@@ -236,11 +256,12 @@ func (s *NbdkitServers) MigrationCycle(ctx context.Context, runV2V bool) (err er
 	if runV2V {
 		return s.migrationCycleWithV2V(ctx)
 	}
+	clients, err := s.openStackClientSet(ctx)
+	if err != nil {
+		return err
+	}
 	for _, server := range s.Servers {
-		t, err := target.NewOpenStack(ctx, s.VirtualMachine, server.Disk)
-		if err != nil {
-			return err
-		}
+		t := target.NewOpenStackWithClientSet(clients, s.VirtualMachine, server.Disk)
 		if err := server.SyncToTarget(ctx, t); err != nil {
 			return err
 		}
@@ -273,11 +294,13 @@ func (s *NbdkitServers) migrationCycleWithV2V(ctx context.Context) (err error) {
 		err = errors.Join(err, disconnectMigrationTargets(ctx, targets))
 	}()
 
+	clients, err := s.openStackClientSet(ctx)
+	if err != nil {
+		return err
+	}
+
 	for _, server := range s.Servers {
-		t, err := target.NewOpenStack(ctx, s.VirtualMachine, server.Disk)
-		if err != nil {
-			return err
-		}
+		t := target.NewOpenStackWithClientSet(clients, s.VirtualMachine, server.Disk)
 
 		mt := &migrationTarget{
 			Server: server,
@@ -295,6 +318,12 @@ func (s *NbdkitServers) migrationCycleWithV2V(ctx context.Context) (err error) {
 		if err != nil {
 			return err
 		}
+	}
+
+	// Conversion operates only on the destination block devices; release the
+	// source nbdkit sessions and VMware snapshot before running virt-v2v.
+	if err := s.Stop(ctx); err != nil {
+		return err
 	}
 
 	return s.RunVirtV2VInPlace(ctx, targets)
