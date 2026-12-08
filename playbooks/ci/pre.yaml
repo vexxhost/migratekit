@@ -1,0 +1,23 @@
+- hosts: all
+  roles:
+    - ensure-go
+  tasks:
+    - name: Install C toolchain and libnbd development headers
+      become: true
+      ansible.builtin.apt:
+        name:
+          - build-essential
+          - pkg-config
+          - libnbd-dev
+        update_cache: true
+
+    - name: Download Go modules
+      ansible.builtin.command: go mod download
+      args:
+        chdir: "{{ zuul.project.src_dir }}"
+      environment:
+        PATH: "{{ go_install_dir | default('/usr/local') }}/go/bin:{{ ansible_env.PATH }}"
+      register: _go_mod_download
+      until: _go_mod_download.rc == 0
+      retries: 3
+      delay: 10
