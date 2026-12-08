@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -22,6 +23,7 @@ import (
 type stubGuestIDRoundTripper struct {
 	reference types.ManagedObjectReference
 	guestID   string
+	nilConfig bool
 }
 
 func (f stubGuestIDRoundTripper) RoundTrip(_ context.Context, req, res soap.HasFault) error {
@@ -29,45 +31,87 @@ func (f stubGuestIDRoundTripper) RoundTrip(_ context.Context, req, res soap.HasF
 	if !ok {
 		return fmt.Errorf("unexpected SOAP request %T", req)
 	}
+	var props []types.DynamicProperty
+	if !f.nilConfig {
+		props = []types.DynamicProperty{{
+			Name: "config",
+			Val:  &types.VirtualMachineConfigInfo{GuestId: f.guestID},
+		}}
+	}
 	body.Res = &types.RetrievePropertiesExResponse{
 		Returnval: &types.RetrieveResult{
 			Objects: []types.ObjectContent{{
-				Obj: f.reference,
-				PropSet: []types.DynamicProperty{{
-					Name: "config",
-					Val:  &types.VirtualMachineConfigInfo{GuestId: f.guestID},
-				}},
+				Obj:     f.reference,
+				PropSet: props,
 			}},
 		},
 	}
 	return nil
 }
 
-func TestWindowsOnlineDisksBatchUsesSetupAPIAndSerialScoping(t *testing.T) {
+func TestWindowsOnlineDisksBatchLineEndingsAndMarkerExtraction(t *testing.T) {
 	script := renderWindowsOnlineDisksBatch([]string{"disk-one", "disk'two"})
-	lines := strings.Split(strings.ReplaceAll(script, "\r\n", "\n"), "\n")
-	if len(lines) < 5 || lines[0] != "@echo off" || !strings.HasPrefix(lines[1], "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass") || lines[2] != "exit /b %errorlevel%" {
-		t.Fatalf("unexpected batch header: %q", lines[:min(4, len(lines))])
+	if strings.Contains(script, "\r") {
+		t.Fatal("rendered script must be LF-only so virt-v2v String.unix2dos does not produce \\r\\r\\n")
 	}
+
+	// Simulate virt-v2v's mlstdutils String.unix2dos: replace "\n" with "\r\n".
+	guestFile := strings.ReplaceAll(script, "\n", "\r\n")
+	if strings.Contains(guestFile, "\r\r\n") {
+		t.Fatal("unix2dos produced doubled CR line endings")
+	}
+
+	const marker = "#__MIGRATEKIT_PS__"
+	idx := strings.Index(guestFile, marker)
+	if idx < 0 {
+		t.Fatal("missing PowerShell extraction marker")
+	}
+	header := guestFile[:idx]
+	psBody := guestFile[idx:]
+
+	headerLines := strings.Split(strings.TrimSuffix(header, "\r\n"), "\r\n")
+	if len(headerLines) != 3 || headerLines[0] != "@echo off" || !strings.HasPrefix(headerLines[1], "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass") || headerLines[2] != "exit /b %errorlevel%" {
+		t.Fatalf("unexpected batch header lines: %q", headerLines)
+	}
+	if strings.Contains(psBody, "@echo off") || strings.Contains(psBody, "exit /b") {
+		t.Fatal("batch header leaked into extracted PowerShell script")
+	}
+
 	for _, required := range []string{
 		"'disk-one'",
 		"'disk''two'",
 		"SetupDiGetClassDevs",
 		"53f56307-b6bf-11d0-94f2-00a0c91efb8b",
+		"7fccc86c-228a-40ad-8a58-f590af7bfdce",
+		"IOCTL_STORAGE_GET_DEVICE_NUMBER",
 		"String.Equals(Serial(handle), expected, StringComparison.OrdinalIgnoreCase)",
 		"BitConverter.GetBytes(OFFLINE_AND_READONLY_MASK)",
 		"input[4] = 1;",
 		"Ambiguous converted disk serial",
-		"catch [InvalidOperationException]",
+		"InnerException",
+		"Get-Command -Name Get-PhysicalDisk",
 	} {
-		if !strings.Contains(script, required) {
+		if !strings.Contains(psBody, required) {
 			t.Errorf("missing expected script content %q", required)
 		}
 	}
-	for _, forbidden := range []string{"Get-PhysicalDisk", "FriendlyName", "Invoke-Expression", "FromBase64String", "__MIGRATEKIT_VOLUME_SERIALS__"} {
-		if strings.Contains(script, forbidden) {
+	for _, forbidden := range []string{"FriendlyName", "Invoke-Expression", "FromBase64String", "__MIGRATEKIT_VOLUME_SERIALS__"} {
+		if strings.Contains(psBody, forbidden) {
 			t.Errorf("script should not contain %q", forbidden)
 		}
+	}
+
+	// Ensure embedded C# stays compatible with C# 2.0 (PowerShell 2.0 on Server 2008 R2).
+	_, csRest, ok := strings.Cut(psBody, "Add-Type @'\r\n")
+	if !ok {
+		t.Fatal("missing Add-Type C# block")
+	}
+	csCode, _, ok := strings.Cut(csRest, "\r\n'@")
+	if !ok {
+		t.Fatal("unterminated Add-Type C# block")
+	}
+	if regexp.MustCompile(`\bvar\s+`).MatchString(csCode) {
+		t.Fatal("embedded C# uses C# 3.0 'var', which fails on PowerShell 2.0 (.NET 2.0)")
 	}
 }
 
@@ -107,15 +151,19 @@ func TestWindowsDiskFirstbootHonorsGuestIDAndOSTypeOverride(t *testing.T) {
 	defer api.Close()
 
 	for _, tc := range []struct {
-		name    string
-		guestID string
-		osType  string
-		want    bool
+		name      string
+		guestID   string
+		osType    string
+		nilConfig bool
+		want      bool
 	}{
-		{"legacy windows auto", "winLonghorn64Guest", "auto", true},
-		{"linux auto", "ubuntu64Guest", "auto", false},
-		{"explicit windows override", "otherGuest64", "windows", true},
-		{"explicit linux override", "windows2022srvNext_64Guest", "linux", false},
+		{"legacy windows default os-type", "winLonghorn64Guest", "", false, true},
+		{"legacy windows auto", "winLonghorn64Guest", "auto", false, true},
+		{"linux default os-type", "ubuntu64Guest", "", false, false},
+		{"linux auto", "ubuntu64Guest", "auto", false, false},
+		{"nil vm config", "", "", true, false},
+		{"explicit windows override", "otherGuest64", "windows", false, true},
+		{"explicit linux override", "windows2022srvNext_64Guest", "linux", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ref := types.ManagedObjectReference{Type: "VirtualMachine", Value: "vm-1"}
@@ -123,7 +171,7 @@ func TestWindowsDiskFirstbootHonorsGuestIDAndOSTypeOverride(t *testing.T) {
 				ServiceContent: types.ServiceContent{
 					PropertyCollector: types.ManagedObjectReference{Type: "PropertyCollector", Value: "collector"},
 				},
-				RoundTripper: stubGuestIDRoundTripper{reference: ref, guestID: tc.guestID},
+				RoundTripper: stubGuestIDRoundTripper{reference: ref, guestID: tc.guestID, nilConfig: tc.nilConfig},
 			}
 			vm := object.NewVirtualMachine(vimClient, ref)
 			vm.InventoryPath = "/dc/vm/test"
@@ -151,5 +199,14 @@ func TestWindowsDiskFirstbootHonorsGuestIDAndOSTypeOverride(t *testing.T) {
 				t.Fatalf("script missing expected volume serials: %s", script)
 			}
 		})
+	}
+}
+
+func TestWindowsDiskFirstbootRejectsNonOpenStackTargets(t *testing.T) {
+	ctx := context.WithValue(context.Background(), "volumeCreateOpts", &target.VolumeCreateOpts{BusType: "scsi"})
+	ctx = context.WithValue(ctx, "osType", "windows")
+	_, err := (&NbdkitServers{}).windowsDiskFirstbootScript(ctx, []*migrationTarget{{Target: &copyTarget{}}, {Target: &copyTarget{}}})
+	if err == nil || !strings.Contains(err.Error(), "OpenStack volume identities") {
+		t.Fatalf("expected OpenStack target error, got %v", err)
 	}
 }

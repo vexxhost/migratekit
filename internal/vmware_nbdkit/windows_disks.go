@@ -14,12 +14,12 @@ import (
 //go:embed windows_disks.ps1
 var windowsOnlineDisksScript string
 
-// virt-v2v executes Windows --firstboot files as .bat scripts via cmd.exe.
-// Keep the script readable on disk (no gzip/base64 or cmd.exe line-length
-// ceiling) by launching PowerShell against the trailing lines of this file.
-const windowsFirstbootBatchHeader = "@echo off\r\n" +
-	`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& ([ScriptBlock]::Create((Get-Content -LiteralPath '%~f0' | Select-Object -Skip 3) -join [Environment]::NewLine))"` + "\r\n" +
-	"exit /b %errorlevel%\r\n"
+// virt-v2v converts LF to CRLF via String.unix2dos when writing Windows
+// --firstboot files, so keep the template LF-only to avoid \r\r\n endings.
+// Extract the embedded PowerShell body by marker rather than line count.
+const windowsFirstbootBatchHeader = "@echo off\n" +
+	`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText('%~f0');&([ScriptBlock]::Create($s.Substring($s.IndexOf('#__MIGRATEKIT_'+'PS__'))))"` + "\n" +
+	"exit /b %errorlevel%\n"
 
 // The conversion tool's default firstboot hook selects disks by a VirtIO name.
 // VirtIO SCSI disks can instead have a QEMU name. Select only the Cinder serials
@@ -68,6 +68,7 @@ func renderWindowsOnlineDisksBatch(ids []string) string {
 	for i, id := range ids {
 		quoted[i] = "'" + strings.ReplaceAll(id, "'", "''") + "'"
 	}
-	body := strings.Replace(windowsOnlineDisksScript, "__MIGRATEKIT_VOLUME_SERIALS__", strings.Join(quoted, ","), 1)
+	body := strings.ReplaceAll(windowsOnlineDisksScript, "\r\n", "\n")
+	body = strings.Replace(body, "__MIGRATEKIT_VOLUME_SERIALS__", strings.Join(quoted, ","), 1)
 	return windowsFirstbootBatchHeader + body
 }
