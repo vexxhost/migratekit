@@ -10,12 +10,20 @@ RUN go build -o /migratekit main.go
 
 FROM fedora:44 AS runtime
 ARG VIRTIO_WIN_PACKAGE=virtio-win
+ARG VIRTIO_WIN_PACKAGE_SHA256=
 ADD https://fedorapeople.org/groups/virt/virtio-win/virtio-win.repo /etc/yum.repos.d/virtio-win.repo
 # The SMBus catalog is signed with a development certificate that Windows does
 # not trust. Its deterministic installation failure makes virt-v2v 2.12 retry
 # firstboot indefinitely. Keep the remaining drivers and certificate checks.
 RUN \
-  dnf install --refresh -y nbdkit nbdkit-vddk-plugin libnbd virt-v2v "$VIRTIO_WIN_PACKAGE" && \
+  virtio_pkg="$VIRTIO_WIN_PACKAGE" && \
+  if [ -n "$VIRTIO_WIN_PACKAGE_SHA256" ]; then \
+    curl -fsSL "$VIRTIO_WIN_PACKAGE" -o /tmp/virtio-win.rpm && \
+    printf '%s  %s\n' "$VIRTIO_WIN_PACKAGE_SHA256" /tmp/virtio-win.rpm | sha256sum -c - && \
+    virtio_pkg=/tmp/virtio-win.rpm; \
+  fi && \
+  dnf install --refresh -y nbdkit nbdkit-vddk-plugin libnbd virt-v2v "$virtio_pkg" && \
+  rm -f /tmp/virtio-win.rpm && \
   find /usr/share/virtio-win -iname 'smbus.*' -delete && \
   dnf clean all && \
   rm -rf /var/cache/dnf
