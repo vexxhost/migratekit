@@ -71,9 +71,16 @@ func NewClientSet(ctx context.Context) (*ClientSet, error) {
 		config.InsecureSkipVerify = true
 	}
 
-	provider.HTTPClient.Transport = &http.Transport{
-		TLSClientConfig: config,
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+		}
 	}
+	transport.TLSClientConfig = config
+	provider.HTTPClient.Transport = transport
 
 	err = openstack.Authenticate(ctx, provider, opts)
 	if err != nil {
