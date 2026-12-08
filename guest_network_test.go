@@ -64,7 +64,7 @@ func TestGuestNetworkValidation(t *testing.T) {
 
 func TestValidateGuestNetworkMACsOnVM(t *testing.T) {
 	devices := []types.BaseVirtualDevice{
-		&types.VirtualVmxnet3{VirtualEthernetCard: types.VirtualEthernetCard{MacAddress: "00:11:22:33:44:55"}},
+		&types.VirtualVmxnet3{VirtualVmxnet: types.VirtualVmxnet{VirtualEthernetCard: types.VirtualEthernetCard{MacAddress: "00:11:22:33:44:55"}}},
 	}
 	if err := validateGuestNetworkMACsOnVM([]string{"00:11:22:33:44:55:ip:192.0.2.10,,24"}, devices); err != nil {
 		t.Fatalf("matching VM NIC rejected: %v", err)
