@@ -176,12 +176,25 @@ func (s *NbdkitServers) RunVirtV2VInPlace(ctx context.Context, targets []*migrat
 	}
 
 	args := []string{"-i", "libvirtxml", xmlFile.Name()}
-	firstboot, err := s.windowsDiskFirstboot(ctx, targets)
+	firstbootScript, err := s.windowsDiskFirstbootScript(ctx, targets)
 	if err != nil {
 		return err
 	}
-	if firstboot != "" {
-		args = append(args, "--firstboot-command", firstboot)
+	if firstbootScript != "" {
+		scriptFile, err := os.CreateTemp("", "migratekit-online-disks-*.bat")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(scriptFile.Name())
+
+		_, err = scriptFile.WriteString(firstbootScript)
+		if closeErr := scriptFile.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return err
+		}
+		args = append(args, "--firstboot", scriptFile.Name())
 	}
 	cmd := conversionCommand(ctx, s.VddkConfig.Debug, args...)
 	inputs := make([]target.Target, 0, len(targets))
