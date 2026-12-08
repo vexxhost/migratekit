@@ -1,0 +1,7 @@
+- project:
+    check:
+      jobs:
+        - migratekit-go-test
+    gate:
+      jobs:
+        - migratekit-go-test

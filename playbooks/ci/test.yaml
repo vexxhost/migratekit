@@ -1,0 +1,16 @@
+- hosts: all
+  vars:
+    go_env:
+      PATH: "{{ go_install_dir | default('/usr/local') }}/go/bin:{{ ansible_user_dir }}/go/bin:{{ ansible_env.PATH }}"
+  tasks:
+    - name: Run go vet
+      ansible.builtin.command: go vet ./...
+      args:
+        chdir: "{{ zuul.project.src_dir }}"
+      environment: "{{ go_env }}"
+
+    - name: Run go test with race detector
+      ansible.builtin.command: go test -v -race ./...
+      args:
+        chdir: "{{ zuul.project.src_dir }}"
+      environment: "{{ go_env }}"

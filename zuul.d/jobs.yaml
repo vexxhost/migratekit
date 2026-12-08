@@ -1,0 +1,9 @@
+- job:
+    name: migratekit-go-test
+    description: |
+      Install Go and libnbd development headers, then run go vet and the
+      race-enabled Go test suite.
+    pre-run: playbooks/ci/pre.yaml
+    run: playbooks/ci/test.yaml
+    vars:
+      go_version: "1.25.1"
