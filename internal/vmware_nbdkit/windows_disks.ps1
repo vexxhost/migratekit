@@ -42,6 +42,11 @@ public static class MigratekitConvertedDisk {
         public IntPtr Reserved;
     }
 
+    struct DiskCandidate {
+        public string Path;
+        public bool HasDeviceNumber;
+    }
+
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr SetupDiGetClassDevs(ref Guid classGuid, IntPtr enumerator, IntPtr hwndParent, uint flags);
 
@@ -124,14 +129,18 @@ public static class MigratekitConvertedDisk {
         return output;
     }
 
-    static string DeviceIdentity(SafeFileHandle handle, string fallbackPath) {
+    static string DeviceIdentity(SafeFileHandle handle, string fallbackPath, out bool hasDeviceNumber) {
+        hasDeviceNumber = false;
         try {
             uint returned;
             byte[] data = Query(handle, IOCTL_STORAGE_GET_DEVICE_NUMBER, null, 12, out returned);
             if (returned >= 8) {
                 uint deviceType = BitConverter.ToUInt32(data, 0);
                 uint deviceNumber = BitConverter.ToUInt32(data, 4);
-                return deviceType.ToString() + ":" + deviceNumber.ToString();
+                if (deviceNumber != uint.MaxValue) {
+                    hasDeviceNumber = true;
+                    return deviceType.ToString() + ":" + deviceNumber.ToString();
+                }
             }
         } catch {
             // Fall back to the device path when device-number query is unsupported.
@@ -215,12 +224,13 @@ public static class MigratekitConvertedDisk {
         }
 
         Dictionary<string, string> seenDevices = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, List<string>> bySerial = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, List<DiskCandidate>> bySerial = new Dictionary<string, List<DiskCandidate>>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < candidatePaths.Count; i++) {
             string path = candidatePaths[i];
             try {
                 using (SafeFileHandle handle = Open(path, 0)) {
-                    string identity = DeviceIdentity(handle, path);
+                    bool hasDeviceNumber;
+                    string identity = DeviceIdentity(handle, path, out hasDeviceNumber);
                     if (seenDevices.ContainsKey(identity)) {
                         continue;
                     }
@@ -230,12 +240,15 @@ public static class MigratekitConvertedDisk {
                     if (String.IsNullOrEmpty(serial)) {
                         continue;
                     }
-                    List<string> matches;
+                    List<DiskCandidate> matches;
                     if (!bySerial.TryGetValue(serial, out matches)) {
-                        matches = new List<string>();
+                        matches = new List<DiskCandidate>();
                         bySerial[serial] = matches;
                     }
-                    matches.Add(path);
+                    DiskCandidate candidate = new DiskCandidate();
+                    candidate.Path = path;
+                    candidate.HasDeviceNumber = hasDeviceNumber;
+                    matches.Add(candidate);
                 }
             } catch {
                 // A disk interface may still be settling during early boot.
@@ -246,16 +259,29 @@ public static class MigratekitConvertedDisk {
         string lastError = null;
         for (int i = 0; i < expectedSerials.Length; i++) {
             string expected = expectedSerials[i];
-            List<string> matches;
+            List<DiskCandidate> matches;
             if (!bySerial.TryGetValue(expected, out matches) || matches.Count == 0) {
                 remaining.Add(expected);
                 continue;
             }
             if (matches.Count > 1) {
-                throw new InvalidOperationException("Ambiguous converted disk serial: " + expected);
+                int confirmed = 0;
+                for (int j = 0; j < matches.Count; j++) {
+                    if (matches[j].HasDeviceNumber) {
+                        confirmed++;
+                    }
+                }
+                if (confirmed > 1) {
+                    throw new InvalidOperationException("Ambiguous converted disk serial: " + expected);
+                }
+                // One alias may have transiently failed IOCTL_STORAGE_GET_DEVICE_NUMBER;
+                // retry rather than immediately failing on an unconfirmed collision.
+                lastError = "Ambiguous converted disk serial: " + expected;
+                remaining.Add(expected);
+                continue;
             }
             try {
-                if (!EnsureOnline(matches[0], expected)) {
+                if (!EnsureOnline(matches[0].Path, expected)) {
                     remaining.Add(expected);
                 }
             } catch (Exception ex) {
@@ -286,14 +312,14 @@ for ($attempt = 0; $attempt -lt 60 -and $remaining.Count -gt 0; $attempt++) {
     try {
         $result = [MigratekitConvertedDisk]::EnsureAllOnline([string[]]$remaining, [string[]]$extraPaths)
         $remaining = @($result.Remaining)
-        $lastError = $result.LastError
-    } catch [System.InvalidOperationException] {
+        if ($result.LastError) {
+            $lastError = $result.LastError
+        }
+    } catch {
         $inner = $_.Exception.InnerException
-        if (($inner -and $inner.Message -like 'Ambiguous*') -or $_.Exception.Message -like 'Ambiguous*') {
+        if (($inner -is [System.InvalidOperationException] -and $inner.Message -like 'Ambiguous*') -or ($_.Exception -is [System.InvalidOperationException] -and $_.Exception.Message -like 'Ambiguous*')) {
             throw
         }
-        $lastError = $_.Exception.Message
-    } catch {
         $lastError = $_.Exception.Message
     }
     if ($remaining.Count -gt 0 -and $attempt -lt 59) {

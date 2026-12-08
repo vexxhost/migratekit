@@ -3,9 +3,12 @@ package vmware_nbdkit
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -35,7 +38,11 @@ func (f stubGuestIDRoundTripper) RoundTrip(_ context.Context, req, res soap.HasF
 	if !f.nilConfig {
 		props = []types.DynamicProperty{{
 			Name: "config",
-			Val:  &types.VirtualMachineConfigInfo{GuestId: f.guestID},
+			Val: &types.VirtualMachineConfigInfo{
+				Name:     "win-scsi-guest",
+				GuestId:  f.guestID,
+				Hardware: types.VirtualHardware{MemoryMB: 4096, NumCPU: 2},
+			},
 		}}
 	}
 	body.Res = &types.RetrievePropertiesExResponse{
@@ -70,8 +77,23 @@ func TestWindowsOnlineDisksBatchLineEndingsAndMarkerExtraction(t *testing.T) {
 	psBody := guestFile[idx:]
 
 	headerLines := strings.Split(strings.TrimSuffix(header, "\r\n"), "\r\n")
-	if len(headerLines) != 3 || headerLines[0] != "@echo off" || !strings.HasPrefix(headerLines[1], "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass") || headerLines[2] != "exit /b %errorlevel%" {
-		t.Fatalf("unexpected batch header lines: %q", headerLines)
+	wantHeader := []string{
+		"@echo off",
+		"setlocal DisableDelayedExpansion",
+		"call :run",
+		"endlocal & exit /b %errorlevel%",
+		":run",
+		`set "MIGRATEKIT_SCRIPT=%~f0"`,
+		`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:MIGRATEKIT_SCRIPT);&([ScriptBlock]::Create($s.Substring($s.IndexOf('#__MIGRATEKIT_'+'PS__'))))"`,
+		"exit /b %errorlevel%",
+	}
+	if len(headerLines) != len(wantHeader) {
+		t.Fatalf("header line count=%d, want %d: %q", len(headerLines), len(wantHeader), headerLines)
+	}
+	for i := range wantHeader {
+		if headerLines[i] != wantHeader[i] {
+			t.Fatalf("header line %d=%q, want %q", i, headerLines[i], wantHeader[i])
+		}
 	}
 	if strings.Contains(psBody, "@echo off") || strings.Contains(psBody, "exit /b") {
 		t.Fatal("batch header leaked into extracted PowerShell script")
@@ -84,6 +106,7 @@ func TestWindowsOnlineDisksBatchLineEndingsAndMarkerExtraction(t *testing.T) {
 		"53f56307-b6bf-11d0-94f2-00a0c91efb8b",
 		"7fccc86c-228a-40ad-8a58-f590af7bfdce",
 		"IOCTL_STORAGE_GET_DEVICE_NUMBER",
+		"deviceNumber != uint.MaxValue",
 		"String.Equals(Serial(handle), expected, StringComparison.OrdinalIgnoreCase)",
 		"BitConverter.GetBytes(OFFLINE_AND_READONLY_MASK)",
 		"input[4] = 1;",
@@ -208,5 +231,93 @@ func TestWindowsDiskFirstbootRejectsNonOpenStackTargets(t *testing.T) {
 	_, err := (&NbdkitServers{}).windowsDiskFirstbootScript(ctx, []*migrationTarget{{Target: &copyTarget{}}, {Target: &copyTarget{}}})
 	if err == nil || !strings.Contains(err.Error(), "OpenStack volume identities") {
 		t.Fatalf("expected OpenStack target error, got %v", err)
+	}
+}
+
+func TestRunVirtV2VInPlacePassesFirstbootFileAndCleansUp(t *testing.T) {
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/volumes/detail":
+			id := "vol-boot"
+			if strings.Contains(r.URL.RawQuery, "2001") {
+				id = "vol-data"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"volumes": []any{map[string]string{"id": id}}})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/volumes/"):
+			id := strings.TrimPrefix(r.URL.Path, "/volumes/")
+			json.NewEncoder(w).Encode(map[string]any{"volume": map[string]any{"id": id, "metadata": map[string]string{}}})
+		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/volumes/"):
+			id := strings.TrimPrefix(r.URL.Path, "/volumes/")
+			json.NewEncoder(w).Encode(map[string]any{"volume": map[string]any{"id": id}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer api.Close()
+
+	dir := t.TempDir()
+	capturedPath := filepath.Join(dir, "firstboot-path")
+	capturedBody := filepath.Join(dir, "firstboot-body")
+	fakeV2V := `#!/bin/sh
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--firstboot" ]; then
+    printf '%s' "$2" > "$MIGRATEKIT_TEST_FB_PATH"
+    cp "$2" "$MIGRATEKIT_TEST_FB_BODY"
+    exit 0
+  fi
+  shift
+done
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(dir, "virt-v2v-in-place"), []byte(fakeV2V), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("MIGRATEKIT_TEST_FB_PATH", capturedPath)
+	t.Setenv("MIGRATEKIT_TEST_FB_BODY", capturedBody)
+
+	ref := types.ManagedObjectReference{Type: "VirtualMachine", Value: "vm-1"}
+	vimClient := &vim25.Client{
+		ServiceContent: types.ServiceContent{
+			PropertyCollector: types.ManagedObjectReference{Type: "PropertyCollector", Value: "collector"},
+		},
+		RoundTripper: stubGuestIDRoundTripper{reference: ref, guestID: "windows2022srvNext_64Guest"},
+	}
+	vm := object.NewVirtualMachine(vimClient, ref)
+	vm.InventoryPath = "/dc/vm/test"
+	svc := &gophercloud.ServiceClient{
+		ProviderClient: &gophercloud.ProviderClient{HTTPClient: *api.Client()},
+		Endpoint:       api.URL + "/",
+	}
+	clients := &openstack.ClientSet{BlockStorage: svc}
+	targets := []*migrationTarget{
+		{Path: "/dev/vdb", Target: target.NewOpenStackWithClientSet(clients, vm, &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: 2000}})},
+		{Path: "/dev/vdc", Target: target.NewOpenStackWithClientSet(clients, vm, &types.VirtualDisk{VirtualDevice: types.VirtualDevice{Key: 2001}})},
+	}
+	ctx := context.WithValue(context.Background(), "volumeCreateOpts", &target.VolumeCreateOpts{BusType: "scsi"})
+	ctx = context.WithValue(ctx, "osType", "")
+	ctx = context.WithValue(ctx, "vzUnsafeVolumeByName", false)
+
+	servers := &NbdkitServers{VddkConfig: &VddkConfig{}, VirtualMachine: vm}
+	if err := servers.RunVirtV2VInPlace(ctx, targets); err != nil {
+		t.Fatal(err)
+	}
+
+	scriptPathBytes, err := os.ReadFile(capturedPath)
+	if err != nil {
+		t.Fatalf("fake virt-v2v did not receive --firstboot: %v", err)
+	}
+	scriptPath := string(scriptPathBytes)
+	if _, err := os.Stat(scriptPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary firstboot script %s was not removed after conversion: %v", scriptPath, err)
+	}
+	bodyBytes, err := os.ReadFile(capturedBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(bodyBytes)
+	if !strings.Contains(body, "'vol-boot'") || !strings.Contains(body, "'vol-data'") || !strings.Contains(body, "call :run") {
+		t.Fatalf("unexpected firstboot file content: %s", body)
 	}
 }

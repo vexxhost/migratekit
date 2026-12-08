@@ -14,11 +14,18 @@ import (
 //go:embed windows_disks.ps1
 var windowsOnlineDisksScript string
 
-// virt-v2v converts LF to CRLF via String.unix2dos when writing Windows
-// --firstboot files, so keep the template LF-only to avoid \r\r\n endings.
-// Extract the embedded PowerShell body by marker rather than line count.
+// virt-v2v invokes Windows --firstboot files via `call "%%~nf"` (quoted and
+// without .bat) under EnableDelayedExpansion, and runs String.unix2dos on the
+// content. Keep the template LF-only, disable delayed expansion, resolve %~f0
+// inside a subroutine so cmd.exe always supplies the canonical path with .bat,
+// and slice the PowerShell body by marker via an environment variable.
 const windowsFirstbootBatchHeader = "@echo off\n" +
-	`powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText('%~f0');&([ScriptBlock]::Create($s.Substring($s.IndexOf('#__MIGRATEKIT_'+'PS__'))))"` + "\n" +
+	"setlocal DisableDelayedExpansion\n" +
+	"call :run\n" +
+	"endlocal & exit /b %errorlevel%\n" +
+	":run\n" +
+	"set \"MIGRATEKIT_SCRIPT=%~f0\"\n" +
+	`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:MIGRATEKIT_SCRIPT);&([ScriptBlock]::Create($s.Substring($s.IndexOf('#__MIGRATEKIT_'+'PS__'))))"` + "\n" +
 	"exit /b %errorlevel%\n"
 
 // The conversion tool's default firstboot hook selects disks by a VirtIO name.
