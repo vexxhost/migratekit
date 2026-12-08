@@ -18,15 +18,18 @@ func TestConnectUpdatesBusOnPreviouslyReplicatedVolume(t *testing.T) {
 	for _, tc := range []struct {
 		name, bus      string
 		existing, want map[string]string
+		wantUnset      []string
 	}{
-		{"legacy ordinary metadata", "scsi", nil, map[string]string{"hw_disk_bus": "scsi", "hw_scsi_model": "virtio-scsi"}},
-		{"virtio to scsi", "scsi", map[string]string{"hw_disk_bus": "virtio"}, map[string]string{"hw_disk_bus": "scsi", "hw_scsi_model": "virtio-scsi"}},
-		{"scsi to virtio", "virtio", map[string]string{"hw_disk_bus": "scsi", "hw_scsi_model": "virtio-scsi"}, map[string]string{"hw_disk_bus": "virtio"}},
-		{"already configured", "scsi", map[string]string{"hw_disk_bus": "scsi", "hw_scsi_model": "virtio-scsi"}, nil},
+		{"legacy ordinary metadata", "scsi", nil, map[string]string{"hw_disk_bus": "scsi", "hw_scsi_model": "virtio-scsi"}, nil},
+		{"virtio to scsi", "scsi", map[string]string{"hw_disk_bus": "virtio"}, map[string]string{"hw_disk_bus": "scsi", "hw_scsi_model": "virtio-scsi"}, nil},
+		{"scsi to virtio", "virtio", map[string]string{"hw_disk_bus": "scsi", "hw_scsi_model": "virtio-scsi"}, map[string]string{"hw_disk_bus": "virtio"}, []string{"hw_scsi_model"}},
+		{"virtio with stale scsi model", "virtio", map[string]string{"hw_disk_bus": "virtio", "hw_scsi_model": "virtio-scsi"}, nil, []string{"hw_scsi_model"}},
+		{"already configured", "scsi", map[string]string{"hw_disk_bus": "scsi", "hw_scsi_model": "virtio-scsi"}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const id = "12345678-1234-1234-1234-123456789abc"
 			var got map[string]string
+			var gotUnset []string
 			lists := 0
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -42,15 +45,27 @@ func TestConnectUpdatesBusOnPreviouslyReplicatedVolume(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]any{"volume": map[string]any{"id": id, "metadata": map[string]string{"hw_disk_bus": "scsi"}, "volume_image_metadata": tc.existing}})
 				case r.Method == http.MethodPost && r.URL.Path == "/volumes/"+id+"/action":
 					var body struct {
-						Action struct {
+						Set *struct {
 							Metadata map[string]string `json:"metadata"`
 						} `json:"os-set_image_metadata"`
+						Unset *struct {
+							Key string `json:"key"`
+						} `json:"os-unset_image_metadata"`
 					}
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Error(err)
 					}
-					got = body.Action.Metadata
-					json.NewEncoder(w).Encode(map[string]any{"metadata": got})
+					switch {
+					case body.Set != nil:
+						got = body.Set.Metadata
+						json.NewEncoder(w).Encode(map[string]any{"metadata": got})
+					case body.Unset != nil:
+						gotUnset = append(gotUnset, body.Unset.Key)
+						w.WriteHeader(http.StatusOK)
+					default:
+						t.Errorf("unexpected action body: %+v", body)
+						w.WriteHeader(http.StatusBadRequest)
+					}
 				default:
 					t.Errorf("unexpected API request: %s %s", r.Method, r.URL.Path)
 					http.Error(w, "unexpected request", http.StatusInternalServerError)
@@ -71,6 +86,9 @@ func TestConnectUpdatesBusOnPreviouslyReplicatedVolume(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("bus image metadata=%v; want %v", got, tc.want)
+			}
+			if !reflect.DeepEqual(gotUnset, tc.wantUnset) {
+				t.Fatalf("unset image metadata=%v; want %v", gotUnset, tc.wantUnset)
 			}
 		})
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gophercloud/gophercloud/v2"
 	"github.com/gophercloud/gophercloud/v2/openstack/blockstorage/v3/volumes"
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/volumeattach"
 	log "github.com/sirupsen/logrus"
@@ -289,14 +290,52 @@ func (t *OpenStack) ensureVolumeBusMetadata(ctx context.Context, volume *volumes
 		metadata["hw_disk_bus"] = "scsi"
 		metadata["hw_scsi_model"] = "virtio-scsi"
 	}
+	needsUpdate := false
 	for key, value := range metadata {
 		if volume.VolumeImageMetadata[key] != value {
-			return volumes.SetImageMetadata(ctx, t.ClientSet.BlockStorage, volume.ID, volumes.ImageMetadataOpts{
-				Metadata: metadata,
-			}).ExtractErr()
+			needsUpdate = true
+			break
+		}
+	}
+	if needsUpdate {
+		if err := volumes.SetImageMetadata(ctx, t.ClientSet.BlockStorage, volume.ID, volumes.ImageMetadataOpts{
+			Metadata: metadata,
+		}).ExtractErr(); err != nil {
+			return err
+		}
+		if volume.VolumeImageMetadata == nil {
+			volume.VolumeImageMetadata = make(map[string]string, len(metadata))
+		}
+		for key, value := range metadata {
+			volume.VolumeImageMetadata[key] = value
+		}
+	}
+	if opts.BusType != "scsi" {
+		if _, ok := volume.VolumeImageMetadata["hw_scsi_model"]; ok {
+			if err := t.unsetVolumeImageMetadata(ctx, volume.ID, "hw_scsi_model"); err != nil {
+				return err
+			}
+			delete(volume.VolumeImageMetadata, "hw_scsi_model")
 		}
 	}
 	return nil
+}
+
+func (t *OpenStack) unsetVolumeImageMetadata(ctx context.Context, volumeID, key string) error {
+	body := map[string]any{
+		"os-unset_image_metadata": map[string]string{
+			"key": key,
+		},
+	}
+	resp, err := t.ClientSet.BlockStorage.Post(
+		ctx,
+		t.ClientSet.BlockStorage.ServiceURL("volumes", volumeID, "action"),
+		body,
+		nil,
+		&gophercloud.RequestOpts{OkCodes: []int{200}},
+	)
+	_, _, err = gophercloud.ParseResponse(resp, err)
+	return err
 }
 
 func (t *OpenStack) createVolume(ctx context.Context, opts *VolumeCreateOpts, metadata map[string]string) (*volumes.Volume, error) {
