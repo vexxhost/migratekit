@@ -9,9 +9,9 @@ import (
 	"strings"
 )
 
-func GetEndpointThumbprint(url *url.URL) (string, error) {
+func GetEndpointThumbprint(url *url.URL, insecure bool) (string, error) {
 	config := tls.Config{
-		InsecureSkipVerify: true,
+		InsecureSkipVerify: insecure,
 	}
 
 	port := url.Port()
