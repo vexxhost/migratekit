@@ -15,9 +15,11 @@ import (
 )
 
 const gracefulStopTimeout = 5 * time.Second
+const startupTimeout = 10 * time.Second
 
 type NbdkitServer struct {
 	cmd      *exec.Cmd
+	password string
 	socket   string
 	pidFile  string
 	tmpDir   string
@@ -60,18 +62,22 @@ func (s *NbdkitServer) cleanupFiles() {
 	}
 }
 
-func (s *NbdkitServer) Start(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		s.cleanupFiles()
-		return err
+func (s *NbdkitServer) startProcess(ctx context.Context, password string) error {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("create nbdkit password pipe: %w", err)
 	}
+	defer writer.Close()
 
 	s.cmd.Stdout = os.Stdout
 	s.cmd.Stderr = os.Stderr
+	s.cmd.ExtraFiles = []*os.File{reader}
 
 	log.Debug("Running command: ", redactedCommandString(s.cmd))
-	if err := s.cmd.Start(); err != nil {
-		s.cleanupFiles()
+	err = s.cmd.Start()
+	s.cmd.ExtraFiles = nil
+	_ = reader.Close()
+	if err != nil {
 		return fmt.Errorf("failed to start nbdkit server: %w", err)
 	}
 
@@ -81,20 +87,49 @@ func (s *NbdkitServer) Start(ctx context.Context) error {
 		close(s.waitDone)
 	}()
 
+	// Closing the writer interrupts a blocked write if nbdkit never reads FD 3.
+	stop := context.AfterFunc(ctx, func() { _ = writer.Close() })
+	defer stop()
+	_, err = writer.WriteString(password)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	if err != nil {
+		return fmt.Errorf("send VMware password to nbdkit: %w", err)
+	}
+	return nil
+}
+
+func (s *NbdkitServer) Start(ctx context.Context) error {
+	password := s.password
+	s.password = ""
+	if err := ctx.Err(); err != nil {
+		s.cleanupFiles()
+		return err
+	}
+
+	startupCtx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	if err := s.startProcess(startupCtx, password); err != nil {
+		_ = s.Stop()
+		return err
+	}
+
 	if _, err := os.Stat(s.pidFile); err == nil {
 		return nil
 	}
 
-	timer := time.NewTimer(10 * time.Second)
-	defer timer.Stop()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
 		select {
-		case <-ctx.Done():
+		case <-startupCtx.Done():
 			_ = s.Stop()
-			return ctx.Err()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return fmt.Errorf("timeout waiting for pidfile to appear: %s", s.pidFile)
 		case <-s.waitDone:
 			if _, err := os.Stat(s.pidFile); err == nil {
 				return nil
@@ -104,9 +139,6 @@ func (s *NbdkitServer) Start(ctx context.Context) error {
 				return fmt.Errorf("nbdkit exited before creating pidfile %s: %w", s.pidFile, s.waitErr)
 			}
 			return fmt.Errorf("nbdkit exited before creating pidfile %s", s.pidFile)
-		case <-timer.C:
-			_ = s.Stop()
-			return fmt.Errorf("timeout waiting for pidfile to appear: %s", s.pidFile)
 		case <-ticker.C:
 			if _, err := os.Stat(s.pidFile); err == nil {
 				return nil

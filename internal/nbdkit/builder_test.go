@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+func TestBuildRejectsPasswordsThePluginCannotRead(t *testing.T) {
+	for _, password := range []string{"synthetic\nsecret", "synthetic\x00secret"} {
+		server, err := NewNbdkitBuilder().Password(password).Build()
+		if server != nil {
+			_ = server.Stop()
+		}
+		if err == nil || !strings.Contains(err.Error(), "newline or NUL byte") {
+			t.Fatal("expected an error for a password containing a newline or NUL byte")
+		}
+		if strings.Contains(err.Error(), "synthetic") {
+			t.Fatal("validation error contains the VMware password")
+		}
+	}
+}
+
 func TestBuildScopesVDDKLibrariesToChild(t *testing.T) {
 	for _, parentPath := range []string{"", "/system/libraries"} {
 		t.Run(parentPath, func(t *testing.T) {

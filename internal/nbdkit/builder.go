@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 )
 
 type CompressionMethod string
@@ -71,6 +72,11 @@ func (b *NbdkitBuilder) Compression(method CompressionMethod) *NbdkitBuilder {
 }
 
 func (b *NbdkitBuilder) Build() (*NbdkitServer, error) {
+	// nbdkit reads one line from the descriptor and passes it to VDDK as a C string.
+	if strings.ContainsAny(b.password, "\n\x00") {
+		return nil, fmt.Errorf("VMware password cannot contain a newline or NUL byte")
+	}
+
 	tmp, err := os.MkdirTemp("", "migratekit-")
 	if err != nil {
 		return nil, err
@@ -89,7 +95,7 @@ func (b *NbdkitBuilder) Build() (*NbdkitServer, error) {
 		"vddk",
 		fmt.Sprintf("server=%s", b.server),
 		fmt.Sprintf("user=%s", b.username),
-		fmt.Sprintf("password=%s", b.password),
+		"password=-3", // Start passes the pipe as the first ExtraFiles entry.
 		fmt.Sprintf("thumbprint=%s", b.thumbprint),
 		fmt.Sprintf("compression=%s", b.compression),
 		fmt.Sprintf("vm=moref=%s", b.vm),
@@ -100,9 +106,10 @@ func (b *NbdkitBuilder) Build() (*NbdkitServer, error) {
 	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH=/usr/lib64/vmware-vix-disklib/lib64")
 
 	return &NbdkitServer{
-		cmd:     cmd,
-		socket:  socket,
-		pidFile: pidFile,
-		tmpDir:  tmp,
+		cmd:      cmd,
+		password: b.password,
+		socket:   socket,
+		pidFile:  pidFile,
+		tmpDir:   tmp,
 	}, nil
 }
