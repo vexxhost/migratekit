@@ -346,7 +346,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&path, "vmware-path", "", "VMware VM path (e.g. '/Datacenter/vm/VM')")
 	rootCmd.MarkPersistentFlagRequired("vmware-path")
 
-	rootCmd.PersistentFlags().BoolVar(&vmwareInsecure, "vmware-insecure", false, "Skip TLS certificate verification for the vCenter endpoint (only for self-signed certificates; disables MITM protection)")
+	rootCmd.PersistentFlags().BoolVar(&vmwareInsecure, "vmware-insecure", true, "Skip TLS certificate verification for the vCenter endpoint (set to false to verify it and protect against MITM attacks)")
 
 	rootCmd.PersistentFlags().Var(enumflag.New(&compressionMethod, "compression-method", CompressionMethodOptsIds, enumflag.EnumCaseInsensitive), "compression-method", "Specifies the compression method to use for the disk")
 

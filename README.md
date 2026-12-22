@@ -202,11 +202,10 @@ docker run -it --rm --privileged \
   --network-mapping mac=00:0c:29:7d:2d:68,network-id=2a81f1b0-c1b8-48dd-bd8e-4d976608c06d,subnet-id=21a7110b-2ab2-4cc1-8372-8b552f7a4438,ip=192.168.2.20
 ```
 
-TLS certificates of the vCenter endpoint are verified by default. If your vCenter
-uses a self-signed certificate that is not trusted by the host, add
-`--vmware-insecure` to skip verification. This disables protection against
-man-in-the-middle attacks on the connection that carries the vCenter credentials,
-so only use it on networks you trust.
+The TLS certificate of the vCenter endpoint is not verified by default, because
+many vCenter servers use a self-signed certificate. If the host trusts your
+vCenter certificate, add `--vmware-insecure=false` to verify it. This protects the
+connection that carries the vCenter credentials against man-in-the-middle attacks.
 
 You should run it with the same arguments, however, this time you will need to
 specify the flavor that you want to use for the virtual machine on the OpenStack
