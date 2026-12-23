@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -103,7 +104,15 @@ func (b *NbdkitBuilder) Build() (*NbdkitServer, error) {
 		"transports=file:nbdssl:nbd",
 		b.filename,
 	)
-	cmd.Env = append(os.Environ(), "LD_LIBRARY_PATH=/usr/lib64/vmware-vix-disklib/lib64")
+	env := os.Environ()
+	if b.password != "" {
+		// The caller may have exported the same password before passing it to MigrateKit.
+		env = slices.DeleteFunc(env, func(entry string) bool {
+			_, value, _ := strings.Cut(entry, "=")
+			return value == b.password
+		})
+	}
+	cmd.Env = append(env, "LD_LIBRARY_PATH=/usr/lib64/vmware-vix-disklib/lib64")
 
 	return &NbdkitServer{
 		cmd:      cmd,

@@ -33,11 +33,15 @@ for arg do
   esac
 done
 test "${password_from_fd:-}" = yes
+test -z "${VMWARE_PASSWORD+x}"
+test "$VDDK_TEST_OPTION" = preserve-me
 cat <&3 > "$pidfile.received"
 printf '%s\n' "$$" > "$pidfile"
 exec sleep 60
 `)
 	const secret = "  -synthetic $password \\with spaces  "
+	t.Setenv("VMWARE_PASSWORD", secret)
+	t.Setenv("VDDK_TEST_OPTION", "preserve-me")
 	server, err := NewNbdkitBuilder().Server("vcenter.example").Password(secret).Build()
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +52,12 @@ exec sleep 60
 	}
 	if !slices.Contains(server.cmd.Args, "password=-3") {
 		t.Fatal("nbdkit arguments do not select FD 3")
+	}
+	if strings.Contains(strings.Join(server.cmd.Environ(), "\n"), secret) {
+		t.Fatal("nbdkit environment contains the VMware password")
+	}
+	if os.Getenv("VMWARE_PASSWORD") != secret {
+		t.Fatal("the parent environment changed")
 	}
 
 	var output bytes.Buffer
@@ -77,9 +87,6 @@ exec sleep 60
 		if !strings.Contains(logged, want) {
 			t.Fatalf("debug log missing %q: %s", want, logged)
 		}
-	}
-	if strings.Contains(strings.Join(server.cmd.Environ(), "\n"), secret) {
-		t.Fatal("nbdkit environment contains the VMware password")
 	}
 }
 
