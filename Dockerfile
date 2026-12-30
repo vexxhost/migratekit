@@ -35,8 +35,8 @@ ENTRYPOINT ["/usr/local/bin/migratekit"]
 FROM fedora:44 AS openvddk-download
 # The upstream release is Linux x86-64 only. Verify both the release archive
 # and its file manifest, and retain the license, notices and SBOM with it.
-ADD --checksum=sha256:69d835a52dd88ac89e5ab55140476e3f4b6b74292eb7a589cbe3214445aae59e \
-    https://github.com/openvddk/openvddk/releases/download/v0.7.5/openvddk-runtime-0.7.5-d7262efa169c.tar.gz /tmp/openvddk.tar.gz
+ADD --checksum=sha256:946fbd621cd04123f9b4756226d0430aa39cabda051ac0a654d9ec407df84224 \
+    https://github.com/openvddk/openvddk/releases/download/v0.7.7/openvddk-runtime-0.7.7-37a830073032.tar.gz /tmp/openvddk.tar.gz
 RUN test "$(uname -m)" = x86_64 && \
     mkdir -p /opt/openvddk && \
     tar -xzf /tmp/openvddk.tar.gz --strip-components=1 -C /opt/openvddk && \
